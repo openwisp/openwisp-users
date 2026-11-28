@@ -27,7 +27,12 @@ def run_focused_tests(arguments):
             "testapp.tests",
             "openwisp_users.tests.test_api",
         ),
-        exact_modules=(sample_module, "testapp.tests.tests"),
+        exact_modules=(
+            sample_module,
+            "openwisp_users.tests",
+            "testapp.tests",
+            "testapp.tests.tests",
+        ),
         allow_subpackages=True,
     )
     try:
