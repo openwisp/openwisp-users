@@ -95,6 +95,9 @@ if __name__ == "__main__":
         execute_from_command_line(sys.argv)
         sys.exit(0)
 
+    if sys.argv[2:] != ["--parallel"]:
+        print("Unsupported test argument", file=sys.stderr)
+        sys.exit(2)
     sys.argv.pop(1)
     args = sys.argv
     args.insert(1, "test")
