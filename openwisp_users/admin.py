@@ -779,6 +779,22 @@ class OrganizationAdmin(
             return {}
         return super().get_prepopulated_fields(request, obj)
 
+    def get_form(self, request, obj=None, **kwargs):
+        form = super().get_form(request, obj, **kwargs)
+        is_active_field = form.base_fields.get("is_active")
+        if is_active_field:
+            if obj and not obj.is_active:
+                is_active_field.help_text = _(
+                    "Enabling makes the organization and its objects editable "
+                    "again, and its managers regain access."
+                )
+            else:
+                is_active_field.help_text = _(
+                    "Disabling makes the organization and its objects read-only, "
+                    "and only superusers can re-enable it."
+                )
+        return form
+
     class Media(CopyableFieldsAdmin.Media):
         css = {"all": ("openwisp-users/css/admin.css",)}
 

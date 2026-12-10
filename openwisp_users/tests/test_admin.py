@@ -2432,6 +2432,19 @@ class TestUsersAdmin(
         self.client.force_login(admin)
         org = self._create_org(name="disabled-admin-org", is_active=False)
         path = reverse(f"admin:{self.app_label}_organization_change", args=[org.pk])
+        disable_help_text = (
+            "Disabling makes the organization and its objects read-only, "
+            "and only superusers can re-enable it."
+        )
+        enable_help_text = (
+            "Enabling makes the organization and its objects editable "
+            "again, and its managers regain access."
+        )
+
+        with self.subTest("disabled organization shows the enabling help text"):
+            response = self.client.get(path)
+            self.assertContains(response, enable_help_text)
+            self.assertNotContains(response, disable_help_text)
 
         with self.subTest("disabled organization form only permits changing is_active"):
             response = self.client.get(path)
@@ -2455,6 +2468,11 @@ class TestUsersAdmin(
             self.assertNotContains(response, "Please correct the error below.")
             org.refresh_from_db()
             self.assertEqual(org.is_active, True)
+
+        with self.subTest("active organization shows the disabling help text"):
+            response = self.client.get(path)
+            self.assertContains(response, disable_help_text)
+            self.assertNotContains(response, enable_help_text)
 
     def test_disable_organization_with_owner(self):
         admin = self._get_admin()
