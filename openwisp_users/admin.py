@@ -180,6 +180,8 @@ class OrganizationUserInline(admin.StackedInline):
         """
         formset = super().get_formset(request, obj=obj, **kwargs)
         org_field = formset.form.base_fields["organization"]
+        # Keep the inline even when no choices remain: hiding it would bypass
+        # RequiredInlineFormSet and allow creating users without an organization.
         org_field.queryset = org_field.queryset.filter(is_active=True)
         if not request.user.is_superuser:
             org_field.queryset = org_field.queryset.filter(
@@ -199,12 +201,6 @@ class OrganizationUserInline(admin.StackedInline):
                 db_field, self.admin_site, using=kwargs.get("using")
             )
         return super().formfield_for_foreignkey(db_field, request, **kwargs)
-
-    def has_add_permission(self, request, obj=None):
-        # Managers need an active organization to create a membership.
-        if not request.user.is_superuser and not request.user.organizations_managed:
-            return False
-        return super().has_add_permission(request, obj)
 
     def get_extra(self, request, obj=None, **kwargs):
         if not obj:

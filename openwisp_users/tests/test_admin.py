@@ -3069,6 +3069,73 @@ class TestUsersAdmin(
         user.refresh_from_db()
         self.assertEqual(user.expiration_date, now().date() + timedelta(days=14))
 
+    def test_administrator_without_active_org_cannot_create_user(self):
+        managed_org = self._create_org()
+        administrator = self._create_administrator()
+        self._create_org_user(
+            organization=managed_org, user=administrator, is_admin=True
+        )
+        managed_org.is_active = False
+        with self.captureOnCommitCallbacks(execute=True):
+            managed_org.save()
+        self.assertEqual(administrator.organizations_managed, [])
+        unmanaged_org = self._create_org(name="Unmanaged", slug="unmanaged")
+        self.client.force_login(administrator)
+        add_url = reverse(f"admin:{self.app_label}_user_add")
+        inline_prefix = f"{self.app_label}_organizationuser"
+        params = dict(
+            username="requiresorganization",
+            email="requiresorganization@example.com",
+            password1="tester",
+            password2="tester",
+        )
+        params.update(self.add_user_inline_params)
+        params.update(self._additional_params_add())
+        params[f"{inline_prefix}-TOTAL_FORMS"] = 1
+
+        with self.subTest(
+            "membership inline remains visible without available choices"
+        ):
+            response = self.client.get(add_url)
+            self.assertContains(response, f'id="id_{inline_prefix}-0-organization"')
+            formset = response.context["inline_admin_formsets"][0].formset
+            self.assertQuerySetEqual(
+                formset.forms[0].fields["organization"].queryset, []
+            )
+
+        with self.subTest("blank membership cannot create an orphan user"):
+            response = self.client.post(add_url, params)
+            self.assertContains(
+                response, f'id="id_{inline_prefix}-0-organization_error"'
+            )
+            self.assertEqual(
+                User.objects.filter(username=params["username"]).count(), 0
+            )
+
+        with self.subTest("disabled managed organization cannot be submitted"):
+            params[f"{inline_prefix}-0-organization"] = str(managed_org.pk)
+            response = self.client.post(add_url, params)
+            self.assertContains(
+                response,
+                "Select a valid choice. "
+                "That choice is not one of the available choices.",
+            )
+            self.assertEqual(
+                User.objects.filter(username=params["username"]).count(), 0
+            )
+
+        with self.subTest("active unmanaged organization cannot be submitted"):
+            params[f"{inline_prefix}-0-organization"] = str(unmanaged_org.pk)
+            response = self.client.post(add_url, params)
+            self.assertContains(
+                response,
+                "Select a valid choice. "
+                "That choice is not one of the available choices.",
+            )
+            self.assertEqual(
+                User.objects.filter(username=params["username"]).count(), 0
+            )
+
 
 class TestBasicUsersIntegration(
     TestOrganizationMixin, TestUserAdditionalFieldsMixin, TestCase
