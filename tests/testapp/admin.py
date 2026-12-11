@@ -21,6 +21,9 @@ class BookInline(admin.TabularInline):
     fields = ["name", "author"]
     extra = 0
 
+    class Media:
+        css = {"all": ("testapp/css/book-inline.css",)}
+
 
 class ShelfAdmin(BaseAdmin):
     list_display = ["name", "organization"]

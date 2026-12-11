@@ -1,0 +1,10 @@
+#main #book_set-group .tabular tr.has_original td {
+  padding-top: 2.5rem;
+}
+#main #book_set-group .tabular tr td.original {
+  padding-top: 0.75rem;
+  vertical-align: top;
+}
+#main #book_set-group .tabular td.original p {
+  padding-left: 30px;
+}
