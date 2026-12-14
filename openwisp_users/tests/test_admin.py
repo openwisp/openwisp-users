@@ -1314,7 +1314,9 @@ class TestUsersAdmin(
         self.assertContains(res, "is_superuser")
 
     def test_admin_add_user_by_operator(self):
-        operator = self._create_operator_with_user_permissions()
+        operator = self._create_operator_with_user_permissions(
+            organizations=[self._create_org()]
+        )
         self.client.force_login(operator)
         res = self.client.get(reverse(f"admin:{self.app_label}_user_add"))
         self.assertNotContains(res, "is_superuser")
@@ -1472,7 +1474,7 @@ class TestUsersAdmin(
         self.assertEqual(response.status_code, 302)
 
     def test_user_add_user(self):
-        admin = self._create_administrator()
+        admin = self._create_administrator(organizations=[self._create_org()])
         self.client.force_login(admin)
         # removing the "add_organizationuser" permission allows
         # achieving more test coverage
@@ -3089,37 +3091,31 @@ class TestUsersAdmin(
             password1="tester",
             password2="tester",
         )
+        # add_user_inline_params submits zero membership forms. The add
+        # permission check must reject the request before form validation,
+        # so this template cannot be used to create a user with no
+        # OrganizationUser record.
         params.update(self.add_user_inline_params)
         params.update(self._additional_params_add())
-        params[f"{inline_prefix}-TOTAL_FORMS"] = 1
 
         with self.subTest(
-            "membership inline remains visible without available choices"
+            "add page is forbidden without an active managed organization"
         ):
             response = self.client.get(add_url)
-            self.assertContains(response, f'id="id_{inline_prefix}-0-organization"')
-            formset = response.context["inline_admin_formsets"][0].formset
-            self.assertQuerySetEqual(
-                formset.forms[0].fields["organization"].queryset, []
-            )
+            self.assertEqual(response.status_code, 403)
 
-        with self.subTest("blank membership cannot create an orphan user"):
+        with self.subTest("zero membership forms cannot create an orphan user"):
             response = self.client.post(add_url, params)
-            self.assertContains(
-                response, f'id="id_{inline_prefix}-0-organization_error"'
-            )
+            self.assertEqual(response.status_code, 403)
             self.assertEqual(
                 User.objects.filter(username=params["username"]).count(), 0
             )
 
         with self.subTest("disabled managed organization cannot be submitted"):
+            params[f"{inline_prefix}-TOTAL_FORMS"] = 1
             params[f"{inline_prefix}-0-organization"] = str(managed_org.pk)
             response = self.client.post(add_url, params)
-            self.assertContains(
-                response,
-                "Select a valid choice. "
-                "That choice is not one of the available choices.",
-            )
+            self.assertEqual(response.status_code, 403)
             self.assertEqual(
                 User.objects.filter(username=params["username"]).count(), 0
             )
@@ -3127,11 +3123,7 @@ class TestUsersAdmin(
         with self.subTest("active unmanaged organization cannot be submitted"):
             params[f"{inline_prefix}-0-organization"] = str(unmanaged_org.pk)
             response = self.client.post(add_url, params)
-            self.assertContains(
-                response,
-                "Select a valid choice. "
-                "That choice is not one of the available choices.",
-            )
+            self.assertEqual(response.status_code, 403)
             self.assertEqual(
                 User.objects.filter(username=params["username"]).count(), 0
             )

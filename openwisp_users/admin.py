@@ -521,6 +521,14 @@ class UserAdmin(MultitenantAdminMixin, BaseUserAdmin, BaseAdmin):
             fields = fields[:] + ["user_permissions", "is_superuser"]
         return fields
 
+    def has_add_permission(self, request, *args, **kwargs):
+        """
+        Non-superusers must manage at least one active organization to add users.
+        """
+        if not request.user.is_superuser and not request.user.organizations_managed:
+            return False
+        return super().has_add_permission(request, *args, **kwargs)
+
     def has_change_permission(self, request, obj=None):
         if user_not_allowed_to_change_owner(request.user, obj):
             return False
