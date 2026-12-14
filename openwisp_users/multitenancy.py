@@ -29,6 +29,11 @@ class MultitenantAdminMixin(object):
     disabled_organization_write_protection = True
     disabled_organization_action_exclusions = ()
 
+    @staticmethod
+    def allow_disabled_organizations(action):
+        action.allow_disabled_organizations = True
+        return action
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         parent = self.multitenant_parent
@@ -151,8 +156,11 @@ class MultitenantAdminMixin(object):
             return actions
         exclusions = self.get_disabled_organization_action_exclusions()
         for name, (action, action_name, description) in actions.items():
-            if name not in exclusions:
-                actions[name] = (self._guard_action(action), action_name, description)
+            if name in exclusions or getattr(
+                action, "allow_disabled_organizations", False
+            ):
+                continue
+            actions[name] = (self._guard_action(action), action_name, description)
         return actions
 
     def _guard_action(self, action):

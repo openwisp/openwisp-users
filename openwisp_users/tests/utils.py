@@ -294,7 +294,17 @@ class TestDisabledOrgAdminMixin(TestDisabledOrgMixin):
                 )
                 self.client.force_login(user)
                 response = self.client.get(url)
-                self.assertNotContains(response, f"{disabled_org.name}</option>")
+                organizations = (
+                    response.context["adminform"].form.fields["organization"].queryset
+                )
+                self.assertFalse(
+                    organizations.filter(pk=disabled_org.pk).exists(),
+                    "The disabled organization is selectable.",
+                )
+                self.assertTrue(
+                    organizations.filter(is_active=True).exists(),
+                    "No active organization is selectable.",
+                )
                 self.client.logout()
 
     def _test_disabled_org_admin_crud(

@@ -179,6 +179,30 @@ class TestMultitenancy(TestMultitenancyMixin, TestCase):
         shelf.refresh_from_db()
         self.assertEqual(shelf.name, "renamed-shelf")
 
+        class ShelfAllowedActionAdmin(MultitenantAdminMixin, admin.ModelAdmin):
+            actions = ["rename_active"]
+
+            @MultitenantAdminMixin.allow_disabled_organizations
+            @admin.action(permissions=["change"])
+            def rename_active(self, request, queryset):
+                queryset.filter(organization__is_active=True).update(
+                    name="renamed-active-shelf"
+                )
+
+        active_shelf = self._create_shelf(
+            name="active-shelf", organization=self._create_org(name="active-org")
+        )
+        selected = [str(shelf.pk), str(active_shelf.pk)]
+        request = self._action_request(
+            {"action": "rename_active", "_selected_action": selected},
+        )
+        model_admin = ShelfAllowedActionAdmin(Shelf, admin.site)
+        model_admin.response_action(request, Shelf.objects.filter(pk__in=selected))
+        shelf.refresh_from_db()
+        active_shelf.refresh_from_db()
+        self.assertEqual(shelf.name, "renamed-shelf")
+        self.assertEqual(active_shelf.name, "renamed-active-shelf")
+
     def test_disabled_organization_action_uses_submitted_index(self):
         org = self._get_org()
         shelf = self._create_shelf(name="action-guard-shelf", organization=org)

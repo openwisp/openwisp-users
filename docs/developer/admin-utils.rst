@@ -91,6 +91,9 @@ another cleanup action, list its name in
     class DeviceAdmin(MultitenantAdminMixin, admin.ModelAdmin):
         disabled_organization_action_exclusions = ("deactivate_device",)
 
+An action can also exclude itself with the
+``MultitenantAdminMixin.allow_disabled_organizations`` decorator.
+
 Customization
 +++++++++++++
 
