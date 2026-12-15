@@ -65,12 +65,17 @@ class MultitenantAdminMixin(object):
             if (
                 request.resolver_match
                 and request.resolver_match.url_name == "autocomplete"
-                and hasattr(self.model, "organization")
             ):
-                active_or_shared = Q(organization__is_active=True) | Q(
-                    organization=None
-                )
-                return qs.filter(active_or_shared)
+                organization_path = None
+                if hasattr(self.model, "organization"):
+                    organization_path = "organization"
+                elif self.multitenant_parent:
+                    organization_path = f"{self.multitenant_parent}__organization"
+                if organization_path:
+                    return qs.filter(
+                        Q(**{f"{organization_path}__is_active": True})
+                        | Q(**{f"{organization_path}__isnull": True})
+                    )
             return qs
         if hasattr(self.model, "organization"):
             return qs.filter(

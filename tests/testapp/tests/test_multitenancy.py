@@ -5,7 +5,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.contrib.messages.storage.cookie import CookieStorage
 from django.test import RequestFactory, TestCase
-from django.urls import reverse
+from django.urls import resolve, reverse
 
 from openwisp_users.admin import UserAdmin
 from openwisp_users.multitenancy import MultitenantAdminMixin
@@ -630,3 +630,24 @@ class TestMultitenancy(TestMultitenancyMixin, TestCase):
         self.assertEqual(response.status_code, 302)
         book.refresh_from_db()
         self.assertEqual(book.organization_id, data["inactive"].pk)
+
+    def test_parent_linked_autocomplete_excludes_disabled_organizations(self):
+        data = self._create_multitenancy_test_env()
+        active_library = Library.objects.create(name="Active library", book=data["b1"])
+        disabled_library = Library.objects.create(
+            name="Disabled library", book=data["b3_inactive"]
+        )
+        model_admin = LibraryParentAdmin(Library, admin.site)
+        request = RequestFactory().get(reverse("admin:autocomplete"))
+        request.user = self._get_admin()
+        request.resolver_match = resolve(request.path)
+        self.assertQuerySetEqual(model_admin.get_queryset(request), [active_library])
+
+        request = RequestFactory().get(reverse("admin:testapp_library_changelist"))
+        request.user = self._get_admin()
+        request.resolver_match = resolve(request.path)
+        self.assertQuerySetEqual(
+            model_admin.get_queryset(request),
+            [active_library, disabled_library],
+            ordered=False,
+        )
