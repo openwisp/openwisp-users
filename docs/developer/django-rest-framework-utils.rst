@@ -164,20 +164,15 @@ are not organization-scoped must opt out explicitly.
     field for the serializer to check. The view must check that the parent
     belongs to an active organization before saving the new object.
 
-A view can opt out of this guard by setting
-``allow_disabled_organization_writes = True``. An opted-out view must
-separately block unrelated writes and allow only cleanup operations for
-disabled organizations:
-
-.. code-block:: python
-
-    from openwisp_users.api.permissions import DisabledOrgReadOnly
-    from rest_framework.generics import RetrieveUpdateDestroyAPIView
-
-
-    class SubnetView(RetrieveUpdateDestroyAPIView):
-        permission_classes = (DisabledOrgReadOnly,)
-        allow_disabled_organization_writes = True
+For cleanup that requires a write other than deletion, set
+``allow_disabled_organization_writes = True`` only on a dedicated cleanup
+view. For example, a device deactivation endpoint can use the flag to let
+an authorized operator retry a failed deactivation after its organization
+is disabled. Keep ``ProtectedAPIMixin``, scope the queryset to the
+requester's authorized organizations, and use ``get_object()`` so DRF
+still checks object permissions. Do not set the flag on a general update
+view or replace its permissions with ``DisabledOrgReadOnly`` alone.
+Ordinary ``DELETE`` requests do not need this flag.
 
 ``DisabledOrgReadOnly`` is already included in ``ProtectedAPIMixin``'s
 default ``permission_classes`` (see below), so views that use

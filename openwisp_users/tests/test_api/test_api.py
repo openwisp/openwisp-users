@@ -1490,3 +1490,30 @@ class TestUsersApiTransaction(TestOrganizationMixin, TransactionTestCase):
         self.assertEqual(r.status_code, 200)
         self.assertEqual(r.data["name"], "test org change")
         self.assertEqual(r.data["description"], "testing PUT")
+
+    def test_manager_cannot_access_users_only_in_disabled_organization(self):
+        active_org = self._create_org(name="active-user-scope")
+        disabled_org = self._create_org(name="disabled-user-scope")
+        manager = self._create_administrator(organizations=[active_org, disabled_org])
+        disabled_user = self._create_user(
+            username="disabled-only", email="disabled-only@example.com"
+        )
+        shared_user = self._create_user(
+            username="shared-user", email="shared-user@example.com"
+        )
+        self._create_org_user(user=disabled_user, organization=disabled_org)
+        self._create_org_user(user=shared_user, organization=disabled_org)
+        self._create_org_user(user=shared_user, organization=active_org)
+        disabled_org.is_active = False
+        disabled_org.save()
+        self.client.force_login(manager)
+
+        response = self.client.get(reverse("users:user_list"))
+        self.assertEqual(response.status_code, 200)
+        usernames = {item["username"] for item in response.data["results"]}
+        self.assertNotIn(disabled_user.username, usernames)
+        self.assertIn(shared_user.username, usernames)
+        disabled_path = reverse("users:user_detail", args=[disabled_user.pk])
+        shared_path = reverse("users:user_detail", args=[shared_user.pk])
+        self.assertEqual(self.client.get(disabled_path).status_code, 404)
+        self.assertEqual(self.client.get(shared_path).status_code, 200)

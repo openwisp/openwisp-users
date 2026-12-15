@@ -3128,6 +3128,24 @@ class TestUsersAdmin(
                 User.objects.filter(username=params["username"]).count(), 0
             )
 
+    def test_manager_cannot_see_unmanaged_disabled_membership(self):
+        managed_org = self._create_org(name="managed-inline-org")
+        hidden_org = self._create_org(name="unmanaged-disabled-inline-org")
+        manager = self._create_administrator(organizations=[managed_org])
+        target = self._create_user(
+            username="inline-target", email="inline-target@example.com"
+        )
+        self._create_org_user(user=target, organization=managed_org)
+        self._create_org_user(user=target, organization=hidden_org)
+        hidden_org.is_active = False
+        hidden_org.save()
+        self.client.force_login(manager)
+
+        path = reverse(f"admin:{self.app_label}_user_change", args=[target.pk])
+        response = self.client.get(path)
+        self.assertContains(response, managed_org.name)
+        self.assertNotContains(response, hidden_org.name)
+
 
 class TestBasicUsersIntegration(
     TestOrganizationMixin, TestUserAdditionalFieldsMixin, TestCase

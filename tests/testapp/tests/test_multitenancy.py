@@ -566,3 +566,67 @@ class TestMultitenancy(TestMultitenancyMixin, TestCase):
             roles=("superuser", "org_admin"),
             organization=active_org,
         )
+
+    def test_changelist_organization_choices_are_tenant_scoped(self):
+        data = self._create_multitenancy_test_env()
+        allowed_org = self._create_org(name="managed-destination")
+        self._create_org_user(
+            user=data["administrator"], organization=allowed_org, is_admin=True
+        )
+        self.client.force_login(data["administrator"])
+        book_admin = admin.site._registry[Book]
+        book = self._create_book(organization=data["org1"])
+        path = reverse("admin:testapp_book_changelist")
+        payload = {
+            "form-TOTAL_FORMS": "1",
+            "form-INITIAL_FORMS": "1",
+            "form-0-id": str(book.pk),
+            "_save": "Save",
+        }
+        with mock.patch.object(book_admin, "list_editable", ("organization",)):
+            with self.subTest("unmanaged active destination is rejected"):
+                response = self.client.post(
+                    path, {**payload, "form-0-organization": str(data["org2"].pk)}
+                )
+                self.assertEqual(response.status_code, 200)
+                self.assertIn("organization", response.context["cl"].formset.errors[0])
+                book.refresh_from_db()
+                self.assertEqual(book.organization_id, data["org1"].pk)
+
+            with self.subTest("disabled destination is rejected"):
+                response = self.client.post(
+                    path, {**payload, "form-0-organization": str(data["inactive"].pk)}
+                )
+                self.assertEqual(response.status_code, 200)
+                self.assertIn("organization", response.context["cl"].formset.errors[0])
+                book.refresh_from_db()
+                self.assertEqual(book.organization_id, data["org1"].pk)
+
+            with self.subTest("managed active destination is accepted"):
+                response = self.client.post(
+                    path, {**payload, "form-0-organization": str(allowed_org.pk)}
+                )
+                self.assertEqual(response.status_code, 302)
+                book.refresh_from_db()
+                self.assertEqual(book.organization_id, allowed_org.pk)
+
+    def test_changelist_cannot_move_book_out_of_disabled_organization(self):
+        data = self._create_multitenancy_test_env()
+        book = data["b3_inactive"]
+        self.client.force_login(self._get_admin())
+        book_admin = admin.site._registry[Book]
+        path = reverse("admin:testapp_book_changelist")
+        with mock.patch.object(book_admin, "list_editable", ("organization",)):
+            response = self.client.post(
+                path,
+                {
+                    "form-TOTAL_FORMS": "1",
+                    "form-INITIAL_FORMS": "1",
+                    "form-0-id": str(book.pk),
+                    "form-0-organization": str(data["org1"].pk),
+                    "_save": "Save",
+                },
+            )
+        self.assertEqual(response.status_code, 302)
+        book.refresh_from_db()
+        self.assertEqual(book.organization_id, data["inactive"].pk)

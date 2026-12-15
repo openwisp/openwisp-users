@@ -41,7 +41,8 @@ through ``multitenant_parent``:
 - Superusers can view and delete the objects, but cannot change them.
   Non-superusers cannot access objects in disabled organizations through
   this mixin, even if they have the model's view or delete permission.
-- Organization and related-object choices exclude disabled organizations.
+- Organization and related-object choices exclude disabled organizations,
+  including when edited from a changelist using ``list_editable``.
 - The organization admin allows superusers to re-enable the organization.
 
 Inlines

@@ -247,9 +247,13 @@ class TestUsersAdmin(GetEditFormInlineMixin, BaseTestUsersAdmin):
             with self.subTest(active=active):
                 organization.is_active = active
                 form = model_admin.get_form(
-                    request, organization, fields=("is_active", "groups")
+                    request,
+                    organization,
+                    fields=("is_active", "name", "slug", "groups"),
                 )
                 self.assertEqual("groups" in form.base_fields, active)
+                self.assertEqual("name" in form.base_fields, active)
+                self.assertEqual("slug" in form.base_fields, active)
                 self.assertIn("is_active", form.base_fields)
 
 

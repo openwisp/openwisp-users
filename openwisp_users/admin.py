@@ -172,7 +172,13 @@ class OrganizationUserInline(admin.StackedInline):
 
     def get_queryset(self, request):
         # Avoid a query per inline row when checking the organization status.
-        return super().get_queryset(request).select_related("organization")
+        queryset = super().get_queryset(request).select_related("organization")
+        if not request.user.is_superuser:
+            queryset = queryset.filter(
+                organization_id__in=request.user.organizations_managed,
+                organization__is_active=True,
+            )
+        return queryset
 
     def get_formset(self, request, obj=None, **kwargs):
         """
@@ -768,11 +774,11 @@ class OrganizationAdmin(
         if obj and not obj.is_active:
             editable_fields = [
                 f.name
-                for f in self.model._meta.local_fields
+                for f in self.model._meta.fields
                 if f.editable and f.name != "is_active"
             ]
             editable_fields.extend(
-                f.name for f in self.model._meta.local_many_to_many if f.editable
+                f.name for f in self.model._meta.many_to_many if f.editable
             )
             fields = list(fields) + [f for f in editable_fields if f not in fields]
         return fields

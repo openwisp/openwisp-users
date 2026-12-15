@@ -328,6 +328,22 @@ class MultitenantAdminMixin(object):
             )
         return super().formfield_for_foreignkey(db_field, request, **kwargs)
 
+    def get_changelist_formset(self, request, **kwargs):
+        formset = super().get_changelist_formset(request, **kwargs)
+        self._edit_form(request, formset.form)
+        model_admin = self
+
+        class ChangelistFormSet(formset):
+            def add_fields(self, form, index):
+                super().add_fields(form, index)
+                # Older Django versions check only model-level permission when
+                # saving the changelist. Keep rows the user cannot edit unchanged.
+                if not model_admin.has_change_permission(request, form.instance):
+                    for field_name in model_admin.list_editable:
+                        form.fields.pop(field_name, None)
+
+        return ChangelistFormSet
+
 
 class MultitenantOrgFilter(AutocompleteFilter):
     """
