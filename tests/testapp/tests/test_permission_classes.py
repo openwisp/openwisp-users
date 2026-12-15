@@ -387,7 +387,7 @@ class TestPermissionClasses(TestMultitenancyMixin, TestCase):
                     self.assertEqual(response.data["organization"][0].code, "required")
                     self.assertFalse(Template.objects.filter(name="updated").exists())
 
-            # PATCH can omit the organization and still keep the existing value.
+            # PATCH can omit the organization when updating a non-nested object.
             with self.subTest(method="PATCH", superuser=user.is_superuser):
                 response = self.client.patch(detail, {"name": "renamed"}, **auth)
                 self.assertEqual(response.status_code, 200)

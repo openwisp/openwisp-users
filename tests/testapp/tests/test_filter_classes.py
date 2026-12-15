@@ -528,27 +528,56 @@ class TestSerializerOrganizationField(SimpleTestCase):
         self.assertIs(organization.default, serializers.empty)
 
     def test_nested_organization_on_partial_write(self):
+        class ShelfSerializer(
+            FilterSerializerByOrgManaged, serializers.ModelSerializer
+        ):
+            class Meta:
+                model = Shelf
+                fields = ("name", "organization")
+
+        class NestedShelfSerializer(serializers.Serializer):
+            shelf = ShelfSerializer()
+
+            def get_fields(self):
+                fields = super().get_fields()
+                # The rule applies even when the parent will update, not replace,
+                # the existing nested object.
+                fields["shelf"].instance = self.instance.shelf
+                return fields
+
         user = SimpleNamespace(
             is_anonymous=False, is_superuser=False, organizations_managed=[]
         )
         request = SimpleNamespace(user=user, method="PATCH")
-        for instance, requires_organization in (
-            (None, True),
-            ([Shelf()], True),
-            (Shelf(), False),
-        ):
-            with self.subTest(instance_type=type(instance).__name__):
-                serializer = BookWithNestedShelfSerializer(
-                    partial=True, context={"request": request}
+        context = {"request": request}
+
+        for parent in (Book(), Book(shelf=Shelf(name="Original"))):
+            with self.subTest(existing_shelf=parent.shelf is not None):
+                serializer = NestedShelfSerializer(
+                    parent,
+                    data={"shelf": {"name": "Renamed"}},
+                    partial=True,
+                    context=context,
                 )
-                shelf = serializer.fields["shelf"]
-                shelf.instance = instance
-                if requires_organization:
-                    with self.assertRaises(serializers.ValidationError) as error:
-                        shelf.to_internal_value({"name": "New shelf"})
-                    self.assertEqual(
-                        error.exception.detail["organization"][0].code, "required"
-                    )
-                else:
-                    data = shelf.to_internal_value({"name": "Renamed shelf"})
-                    self.assertNotIn("organization", data)
+                self.assertFalse(serializer.is_valid())
+                self.assertEqual(
+                    serializer.errors["shelf"]["organization"][0].code, "required"
+                )
+
+        with self.subTest("PATCH does not include the shelf"):
+            serializer = NestedShelfSerializer(
+                Book(shelf=Shelf()), data={}, partial=True, context=context
+            )
+            self.assertTrue(serializer.is_valid(), serializer.errors)
+            self.assertNotIn("shelf", serializer.validated_data)
+
+        with self.subTest("Superuser explicitly chooses a shared shelf"):
+            user.is_superuser = True
+            serializer = NestedShelfSerializer(
+                Book(),
+                data={"shelf": {"name": "Shared", "organization": None}},
+                partial=True,
+                context=context,
+            )
+            self.assertTrue(serializer.is_valid(), serializer.errors)
+            self.assertIsNone(serializer.validated_data["shelf"]["organization"])

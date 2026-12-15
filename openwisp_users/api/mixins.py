@@ -1,6 +1,6 @@
 import swapper
 from django.core.exceptions import ValidationError
-from django.db.models import ForeignKey, ManyToManyField, Model, Q
+from django.db.models import ForeignKey, ManyToManyField, Q
 from django_filters import rest_framework as filters
 from django_filters.filters import QuerySetRequestMixin as BaseQuerySetRequestMixin
 from rest_framework.authentication import SessionAuthentication
@@ -212,21 +212,19 @@ class FilterSerializerByOrganization(OrgLookup):
             self.filter_fields()
 
     def to_internal_value(self, data):
-        """Check required organization fields when PATCH creates nested objects.
+        """Require the organization when PATCH includes a nested object.
 
-        DRF skips required-field checks on PATCH even for new nested objects,
-        which have no existing organization to keep.
+        DRF skips required fields on PATCH. The parent decides whether to update
+        or replace the nested object. Require the field in both cases so a
+        replacement cannot accidentally become shared.
         """
         validated_data = super().to_internal_value(data)
         # If there is no nested serializer, use normal validation.
-        if (
-            self.parent is None
-            or not self.root.partial
-            or isinstance(self.instance, Model)
-        ):
+        if self.parent is None or not self.root.partial:
             return validated_data
         organization_field = self.fields.get("organization")
-        # Some serializers get the organization from a parent instead.
+        # In nested PATCH requests, require the organization field to prevent
+        # non-superusers from creating shared objects by leaving it out.
         if (
             "request" in self.context
             and organization_field is not None
