@@ -1495,6 +1495,9 @@ class TestUsersApiTransaction(TestOrganizationMixin, TransactionTestCase):
         active_org = self._create_org(name="active-user-scope")
         disabled_org = self._create_org(name="disabled-user-scope")
         manager = self._create_administrator(organizations=[active_org, disabled_org])
+        manager.user_permissions.add(
+            Permission.objects.get(content_type__model="user", codename="view_user")
+        )
         disabled_user = self._create_user(
             username="disabled-only", email="disabled-only@example.com"
         )
