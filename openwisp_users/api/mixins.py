@@ -5,6 +5,7 @@ from django_filters import rest_framework as filters
 from django_filters.filters import QuerySetRequestMixin as BaseQuerySetRequestMixin
 from rest_framework.authentication import SessionAuthentication
 from rest_framework.exceptions import NotFound
+from rest_framework.fields import empty
 from rest_framework.permissions import IsAuthenticated
 
 from .authentication import BearerAuthentication
@@ -159,6 +160,12 @@ class FilterSerializerByOrganization(OrgLookup):
 
     def filter_fields(self):
         user = self.context["request"].user
+        organization = self.fields.get("organization")
+        if organization is not None and not organization.read_only:
+            # Require the organization field. If it is omitted, DRF can
+            # default it to None and let non-superusers create shared objects.
+            organization.required = True
+            organization.default = empty
         # superuser can see everything
         if user.is_superuser or user.is_anonymous:
             return

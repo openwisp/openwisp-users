@@ -1,14 +1,22 @@
+from types import SimpleNamespace
+
 from django.contrib.auth import get_user_model
-from django.test import TestCase
+from django.test import SimpleTestCase, TestCase
 from django.urls import reverse
 from packaging.version import parse as version_parse
 from rest_framework import VERSION as REST_FRAMEWORK_VERSION
+from rest_framework import serializers
 from swapper import load_model
 
+from openwisp_users.api.mixins import (
+    FilterSerializerByOrgManaged,
+    FilterSerializerByOrgMembership,
+    FilterSerializerByOrgOwned,
+)
 from openwisp_users.api.throttling import AuthRateThrottle
 from openwisp_utils.tests import AssertNumQueriesSubTestMixin
 
-from ..models import Book, Library, Shelf, Tag
+from ..models import Book, Library, Shelf, Tag, Template
 from .mixins import TestMultitenancyMixin
 
 OrganizationUser = load_model("openwisp_users", "OrganizationUser")
@@ -445,3 +453,61 @@ class TestFilterClasses(AssertNumQueriesSubTestMixin, TestMultitenancyMixin, Tes
             url, {"format": "api"}, HTTP_AUTHORIZATION=f"Bearer {token}"
         )
         self._assert_django_filters_shelf_options(response, self.shelf_a, self.shelf_b)
+
+
+class TestSerializerOrganizationField(SimpleTestCase):
+    def test_organization_default(self):
+        user = SimpleNamespace(
+            is_anonymous=False,
+            is_superuser=False,
+            organizations_dict={},
+            organizations_managed=[],
+            organizations_owned=[],
+        )
+        for mixin in (
+            FilterSerializerByOrgMembership,
+            FilterSerializerByOrgManaged,
+            FilterSerializerByOrgOwned,
+        ):
+
+            class TemplateSerializer(mixin, serializers.ModelSerializer):
+                class Meta:
+                    model = Template
+                    fields = ("organization",)
+                    # DRF 3.16+ supplies this default for nullable fields in
+                    # multi-field uniqueness constraints.
+                    extra_kwargs = {"organization": {"default": None}}
+
+            for is_superuser in (False, True):
+                user.is_superuser = is_superuser
+
+                with self.subTest(
+                    mixin=mixin.__name__, superuser=is_superuser, method="PUT"
+                ):
+                    serializer = TemplateSerializer(
+                        instance=Template(),
+                        data={},
+                        context={"request": SimpleNamespace(user=user, method="PUT")},
+                    )
+                    self.assertFalse(
+                        serializer.is_valid(),
+                        "A full update must require an explicit organization.",
+                    )
+                    self.assertEqual(
+                        serializer.errors["organization"][0].code, "required"
+                    )
+                    self.assertIs(
+                        serializer.fields["organization"].default, serializers.empty
+                    )
+
+                with self.subTest(
+                    mixin=mixin.__name__, superuser=is_superuser, method="PATCH"
+                ):
+                    serializer = TemplateSerializer(
+                        instance=Template(),
+                        data={},
+                        partial=True,
+                        context={"request": SimpleNamespace(user=user, method="PATCH")},
+                    )
+                    self.assertTrue(serializer.is_valid(), serializer.errors)
+                    self.assertNotIn("organization", serializer.validated_data)
