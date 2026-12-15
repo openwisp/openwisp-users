@@ -526,3 +526,29 @@ class TestSerializerOrganizationField(SimpleTestCase):
         )
         self.assertFalse(organization.allow_null)
         self.assertIs(organization.default, serializers.empty)
+
+    def test_nested_organization_on_partial_write(self):
+        user = SimpleNamespace(
+            is_anonymous=False, is_superuser=False, organizations_managed=[]
+        )
+        request = SimpleNamespace(user=user, method="PATCH")
+        for instance, requires_organization in (
+            (None, True),
+            ([Shelf()], True),
+            (Shelf(), False),
+        ):
+            with self.subTest(instance_type=type(instance).__name__):
+                serializer = BookWithNestedShelfSerializer(
+                    partial=True, context={"request": request}
+                )
+                shelf = serializer.fields["shelf"]
+                shelf.instance = instance
+                if requires_organization:
+                    with self.assertRaises(serializers.ValidationError) as error:
+                        shelf.to_internal_value({"name": "New shelf"})
+                    self.assertEqual(
+                        error.exception.detail["organization"][0].code, "required"
+                    )
+                else:
+                    data = shelf.to_internal_value({"name": "Renamed shelf"})
+                    self.assertNotIn("organization", data)

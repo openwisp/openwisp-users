@@ -1,10 +1,11 @@
 import swapper
 from django.core.exceptions import ValidationError
-from django.db.models import ForeignKey, ManyToManyField, Q
+from django.db.models import ForeignKey, ManyToManyField, Model, Q
 from django_filters import rest_framework as filters
 from django_filters.filters import QuerySetRequestMixin as BaseQuerySetRequestMixin
 from rest_framework.authentication import SessionAuthentication
 from rest_framework.exceptions import NotFound
+from rest_framework.exceptions import ValidationError as SerializerValidationError
 from rest_framework.fields import empty
 from rest_framework.permissions import IsAuthenticated
 
@@ -207,6 +208,30 @@ class FilterSerializerByOrganization(OrgLookup):
         # is being initiated during an HTTP request
         if "request" in self.context:
             self.filter_fields()
+
+    def to_internal_value(self, data):
+        validated_data = super().to_internal_value(data)
+        if (
+            self.parent is None
+            or not self.root.partial
+            or isinstance(self.instance, Model)
+        ):
+            return validated_data
+        # A partial request can still create a nested object. Only a serializer
+        # bound to one model instance knows which organization to keep.
+        organization = self.fields.get("organization")
+        if (
+            "request" in self.context
+            and organization is not None
+            and not organization.read_only
+            and organization.required
+            and organization.get_value(data) is empty
+        ):
+            raise SerializerValidationError(
+                {"organization": [organization.error_messages["required"]]},
+                code="required",
+            )
+        return validated_data
 
 
 class FilterSerializerByOrgMembership(FilterSerializerByOrganization):
