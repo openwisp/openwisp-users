@@ -584,6 +584,17 @@ class TestSerializerOrganizationField(SimpleTestCase):
             self.assertTrue(serializer.is_valid(), serializer.errors)
             self.assertNotIn("shelf", serializer.validated_data)
 
+        with self.subTest("Bulk PATCH"):
+            serializer = ShelfSerializer(
+                [Shelf(name="Original")],
+                data=[{"name": "Renamed"}],
+                many=True,
+                partial=True,
+                context=context,
+            )
+            self.assertFalse(serializer.is_valid())
+            self.assertEqual(serializer.errors[0]["organization"][0].code, "required")
+
         with self.subTest("Superuser explicitly chooses a shared shelf"):
             user.is_superuser = True
             serializer = NestedShelfSerializer(
