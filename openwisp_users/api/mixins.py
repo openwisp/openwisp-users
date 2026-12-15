@@ -158,26 +158,38 @@ class FilterSerializerByOrganization(OrgLookup):
     def _user_attr(self):
         raise NotImplementedError()
 
+    def get_fields(self):
+        fields = super().get_fields()
+        organization = fields.get("organization")
+        if (
+            organization is None
+            or organization.read_only
+            or "request" not in self.context
+        ):
+            return fields
+        # DRF binds nested serializers before it builds their fields. Wait for
+        # that binding so the nested serializer can use the parent's request.
+        user = self.context["request"].user
+        # Require the organization field. If it is omitted, DRF can
+        # default it to None and let non-superusers create shared objects.
+        organization.required = True
+        organization.default = empty
+        if not (user.is_superuser or user.is_anonymous):
+            organization.allow_null = False
+            organization.queryset = organization.queryset.filter(
+                pk__in=getattr(user, self._user_attr)
+            )
+        return fields
+
     def filter_fields(self):
         user = self.context["request"].user
-        organization = self.fields.get("organization")
-        if organization is not None and not organization.read_only:
-            # Require the organization field. If it is omitted, DRF can
-            # default it to None and let non-superusers create shared objects.
-            organization.required = True
-            organization.default = empty
         # superuser can see everything
         if user.is_superuser or user.is_anonymous:
             return
         # non superusers can see only items of organizations they're related to
         organization_filter = getattr(user, self._user_attr)
         for field in self.fields:
-            if field == "organization" and not self.fields[field].read_only:
-                # queryset attribute will not be present if set to read_only
-                self.fields[field].allow_null = False
-                self.fields[field].queryset = self.fields[field].queryset.filter(
-                    pk__in=organization_filter
-                )
+            if field == "organization":
                 continue
             conditions = Q(**{self.organization_lookup: organization_filter})
             if self.include_shared:

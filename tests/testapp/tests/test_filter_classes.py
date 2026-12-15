@@ -17,6 +17,7 @@ from openwisp_users.api.throttling import AuthRateThrottle
 from openwisp_utils.tests import AssertNumQueriesSubTestMixin
 
 from ..models import Book, Library, Shelf, Tag, Template
+from ..serializers import BookWithNestedShelfSerializer
 from .mixins import TestMultitenancyMixin
 
 OrganizationUser = load_model("openwisp_users", "OrganizationUser")
@@ -511,3 +512,17 @@ class TestSerializerOrganizationField(SimpleTestCase):
                     )
                     self.assertTrue(serializer.is_valid(), serializer.errors)
                     self.assertNotIn("organization", serializer.validated_data)
+
+    def test_nested_organization_uses_request_context(self):
+        user = SimpleNamespace(
+            is_anonymous=False, is_superuser=False, organizations_managed=[]
+        )
+        request = SimpleNamespace(user=user)
+        serializer = BookWithNestedShelfSerializer(context={"request": request})
+        organization = serializer.fields["shelf"].fields["organization"]
+        self.assertTrue(
+            organization.required,
+            "The nested serializer must require an explicit organization.",
+        )
+        self.assertFalse(organization.allow_null)
+        self.assertIs(organization.default, serializers.empty)
