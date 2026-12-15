@@ -161,24 +161,25 @@ class FilterSerializerByOrganization(OrgLookup):
 
     def get_fields(self):
         fields = super().get_fields()
-        organization = fields.get("organization")
+        organization_field = fields.get("organization")
         if (
-            organization is None
-            or organization.read_only
+            organization_field is None
+            or organization_field.read_only
             or "request" not in self.context
         ):
             return fields
         # DRF binds nested serializers before it builds their fields. Wait for
         # that binding so the nested serializer can use the parent's request.
         user = self.context["request"].user
-        # Require the organization field. If it is omitted, DRF can
-        # default it to None and let non-superusers create shared objects.
-        organization.required = True
-        organization.default = empty
+        # Require the organization so DRF cannot default it to None and let
+        # non-superusers create shared objects.
+        organization_field.required = True
+        organization_field.default = empty
         if not (user.is_superuser or user.is_anonymous):
-            organization.allow_null = False
-            organization.queryset = organization.queryset.filter(
-                pk__in=getattr(user, self._user_attr)
+            organization_filter = getattr(user, self._user_attr)
+            organization_field.allow_null = False
+            organization_field.queryset = organization_field.queryset.filter(
+                pk__in=organization_filter
             )
         return fields
 
@@ -190,6 +191,7 @@ class FilterSerializerByOrganization(OrgLookup):
         # non superusers can see only items of organizations they're related to
         organization_filter = getattr(user, self._user_attr)
         for field in self.fields:
+            # get_fields() already limits which organizations the caller can choose.
             if field == "organization":
                 continue
             conditions = Q(**{self.organization_lookup: organization_filter})
@@ -210,25 +212,30 @@ class FilterSerializerByOrganization(OrgLookup):
             self.filter_fields()
 
     def to_internal_value(self, data):
+        """Check required organization fields when PATCH creates nested objects.
+
+        DRF skips required-field checks on PATCH even for new nested objects,
+        which have no existing organization to keep.
+        """
         validated_data = super().to_internal_value(data)
+        # If there is no nested serializer, use normal validation.
         if (
             self.parent is None
             or not self.root.partial
             or isinstance(self.instance, Model)
         ):
             return validated_data
-        # A partial request can still create a nested object. Only a serializer
-        # bound to one model instance knows which organization to keep.
-        organization = self.fields.get("organization")
+        organization_field = self.fields.get("organization")
+        # Some serializers get the organization from a parent instead.
         if (
             "request" in self.context
-            and organization is not None
-            and not organization.read_only
-            and organization.required
-            and organization.get_value(data) is empty
+            and organization_field is not None
+            and not organization_field.read_only
+            and organization_field.required
+            and organization_field.get_value(data) is empty
         ):
             raise SerializerValidationError(
-                {"organization": [organization.error_messages["required"]]},
+                {"organization": [organization_field.error_messages["required"]]},
                 code="required",
             )
         return validated_data
