@@ -317,6 +317,19 @@ class TestFilterClasses(AssertNumQueriesSubTestMixin, TestMultitenancyMixin, Tes
         self.assertEqual(response.status_code, 201)
         self.assertEqual(Shelf.objects.count(), 3)
         self.assertEqual(Book.objects.count(), 3)
+        data["shelf"]["organization"] = self._get_org("org_b").pk
+        response = self.client.post(
+            url,
+            data,
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {token}",
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(
+            response.data["shelf"]["organization"][0].code, "does_not_exist"
+        )
+        self.assertEqual(Shelf.objects.count(), 3)
+        self.assertEqual(Book.objects.count(), 3)
 
     def test_shelf_with_read_only_org_field(self):
         org1 = self._create_org(name="org1")
