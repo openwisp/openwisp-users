@@ -500,6 +500,16 @@ class TestFilterClasses(AssertNumQueriesSubTestMixin, TestMultitenancyMixin, Tes
             serializer.errors["wrapper"]["organization"][0].code, "required"
         )
         self.assertFalse(Shelf.objects.filter(name="unexpected").exists())
+        data = serializer.initial_data["wrapper"]
+        for method in ("POST", "PUT"):
+            with self.subTest(method=method):
+                serializer = Wrapper(
+                    data=data,
+                    context={"request": SimpleNamespace(user=user, method=method)},
+                )
+                self.assertFalse(serializer.is_valid())
+                self.assertEqual(serializer.errors["organization"][0].code, "required")
+                self.assertFalse(Shelf.objects.filter(name="unexpected").exists())
 
 
 class TestSerializerOrganizationField(SimpleTestCase):

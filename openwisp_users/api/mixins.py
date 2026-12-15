@@ -214,23 +214,24 @@ class FilterSerializerByOrganization(OrgLookup):
             self.filter_fields()
 
     def to_internal_value(self, data):
-        """Require the organization in nested and bulk PATCH requests.
+        """Check the organization before validating nested fields.
 
-        DRF skips required fields on PATCH. The parent decides whether to update
-        or replace an object, and a bulk update can also create objects. Require
-        the field in each case so a new object cannot accidentally become shared.
+        A nested serializer may create objects during validation. Reject a
+        missing organization first so it cannot create objects on a failed request.
+        For nested and bulk PATCH requests, require the organization even on
+        updates because the serializer may create or replace objects.
         """
-        # Leave invalid input types and top-level objects to DRF's validation.
+        # In a PATCH request, the main object can keep its organization.
         if (
-            self.parent is None
-            or not self.root.partial
+            (self.parent is None and self.root.partial)
+            # If data is not a dictionary-like object, let DRF handle its rejection.
             or not isinstance(data, Mapping)
         ):
             return super().to_internal_value(data)
         organization_field = self.fields.get("organization")
-        # In nested and bulk PATCH requests, require the organization field to
-        # prevent non-superusers from creating shared objects by leaving it out.
-        # Check before validating nested fields, which may have side effects.
+        # In POST, PUT, and nested or bulk PATCH requests, require the
+        # organization field to prevent non-superusers from creating shared
+        # objects by leaving it out.
         if (
             "request" in self.context
             and organization_field is not None
