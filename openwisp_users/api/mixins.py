@@ -1,3 +1,5 @@
+from collections.abc import Mapping
+
 import swapper
 from django.core.exceptions import ValidationError
 from django.db.models import ForeignKey, ManyToManyField, Q
@@ -218,13 +220,17 @@ class FilterSerializerByOrganization(OrgLookup):
         or replace an object, and a bulk update can also create objects. Require
         the field in each case so a new object cannot accidentally become shared.
         """
-        validated_data = super().to_internal_value(data)
-        # A top-level object that is not part of a list uses normal validation.
-        if self.parent is None or not self.root.partial:
-            return validated_data
+        # Leave invalid input types and top-level objects to DRF's validation.
+        if (
+            self.parent is None
+            or not self.root.partial
+            or not isinstance(data, Mapping)
+        ):
+            return super().to_internal_value(data)
         organization_field = self.fields.get("organization")
         # In nested and bulk PATCH requests, require the organization field to
         # prevent non-superusers from creating shared objects by leaving it out.
+        # Check before validating nested fields, which may have side effects.
         if (
             "request" in self.context
             and organization_field is not None
@@ -236,7 +242,7 @@ class FilterSerializerByOrganization(OrgLookup):
                 {"organization": [organization_field.error_messages["required"]]},
                 code="required",
             )
-        return validated_data
+        return super().to_internal_value(data)
 
 
 class FilterSerializerByOrgMembership(FilterSerializerByOrganization):

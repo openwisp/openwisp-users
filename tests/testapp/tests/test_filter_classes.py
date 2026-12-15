@@ -468,6 +468,39 @@ class TestFilterClasses(AssertNumQueriesSubTestMixin, TestMultitenancyMixin, Tes
         )
         self._assert_django_filters_shelf_options(response, self.shelf_a, self.shelf_b)
 
+    def test_partial_nested_rejection_does_not_create_shelf(self):
+        class Wrapper(FilterSerializerByOrgManaged, serializers.Serializer):
+            organization = serializers.PrimaryKeyRelatedField(
+                queryset=load_model("openwisp_users", "Organization").objects.all()
+            )
+            book = BookWithNestedShelfSerializer()
+
+        class Parent(serializers.Serializer):
+            wrapper = Wrapper()
+
+        org = self._get_org("org_a")
+        user = self._create_administrator()
+        self._create_org_user(user=user, is_admin=True, organization=org)
+        serializer = Parent(
+            data={
+                "wrapper": {
+                    "book": {
+                        "name": "nested-book",
+                        "author": "author",
+                        "organization": str(org.pk),
+                        "shelf": {"name": "unexpected", "organization": str(org.pk)},
+                    }
+                }
+            },
+            partial=True,
+            context={"request": SimpleNamespace(user=user, method="PATCH")},
+        )
+        self.assertFalse(serializer.is_valid())
+        self.assertEqual(
+            serializer.errors["wrapper"]["organization"][0].code, "required"
+        )
+        self.assertFalse(Shelf.objects.filter(name="unexpected").exists())
+
 
 class TestSerializerOrganizationField(SimpleTestCase):
     def test_organization_default(self):
@@ -594,6 +627,15 @@ class TestSerializerOrganizationField(SimpleTestCase):
             )
             self.assertFalse(serializer.is_valid())
             self.assertEqual(serializer.errors[0]["organization"][0].code, "required")
+
+        with self.subTest("Invalid nested input"):
+            serializer = NestedShelfSerializer(
+                Book(), data={"shelf": 1}, partial=True, context=context
+            )
+            self.assertFalse(serializer.is_valid())
+            self.assertEqual(
+                serializer.errors["shelf"]["non_field_errors"][0].code, "invalid"
+            )
 
         with self.subTest("Superuser explicitly chooses a shared shelf"):
             user.is_superuser = True
