@@ -1,6 +1,32 @@
 Changelog
 =========
 
+Version 1.3.4 [2026-12-15]
+--------------------------
+
+Bugfixes
+~~~~~~~~
+
+- Prevented unauthorized creation of shared objects in REST API mixins
+
+  Django REST Framework 3.16 changed how omitted fields are handled,
+  causing some omitted organization fields to default to null.
+
+  This allowed unauthorized staff users to create shared objects, with
+  potential security implications.
+
+  The mixins now require an explicit organization on POST and PUT
+  requests.
+
+  A PATCH request can still omit the main object's organization, as
+  before, even when it includes nested objects.
+
+  PATCH requests that include nested objects or bulk items must include
+  each object's organization.
+
+  **Security advisory**: `GHSA-qfw5-vr8v-g32c
+  <https://github.com/openwisp/openwisp-users/security/advisories/GHSA-qfw5-vr8v-g32c>`_.
+
 Version 1.3.3 [2026-11-13]
 --------------------------
 
