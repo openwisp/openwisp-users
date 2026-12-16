@@ -1066,3 +1066,59 @@ class TestPermissionClasses(TestMultitenancyMixin, TestCase):
                 context={"request": request},
             )
             self.assertTrue(serializer.is_valid(), serializer.errors)
+
+    def test_dynamic_fields_with_declared_queryset_respect_organization_scope(self):
+        class DynamicTagField(serializers.PrimaryKeyRelatedField):
+            def get_queryset(self):
+                return Tag.objects.all()
+
+        class ShelfSerializer(
+            FilterSerializerByOrgManaged, serializers.ModelSerializer
+        ):
+            tags = DynamicTagField(queryset=Tag.objects.all(), many=True)
+
+            class Meta:
+                model = Shelf
+                fields = ("name", "organization", "tags")
+
+        managed = self._create_org(name="dynamic-declared-managed")
+        other = self._create_org(name="dynamic-declared-other")
+        disabled = self._create_org(name="dynamic-declared-disabled", is_active=False)
+        manager = self._create_administrator(organizations=[managed])
+        request = APIRequestFactory().post("/")
+        request.user = manager
+        for org in (other, disabled):
+            with self.subTest(organization=org):
+                tag = Tag.objects.create(name=org.name, organization=org)
+                serializer = ShelfSerializer(
+                    data={
+                        "name": "shelf",
+                        "organization": str(managed.pk),
+                        "tags": [tag.pk],
+                    },
+                    context={"request": request},
+                )
+                self.assertFalse(serializer.is_valid())
+
+        class DynamicOrganizationField(serializers.PrimaryKeyRelatedField):
+            def get_queryset(self):
+                return load_model("openwisp_users", "Organization").objects.all()
+
+        class OrganizationSerializer(
+            FilterSerializerByOrgManaged, serializers.ModelSerializer
+        ):
+            organization = DynamicOrganizationField(
+                queryset=load_model("openwisp_users", "Organization").objects.all()
+            )
+
+            class Meta:
+                model = Shelf
+                fields = ("name", "organization")
+
+        for org, allowed in ((managed, True), (other, False), (disabled, False)):
+            with self.subTest(organization_field=org):
+                serializer = OrganizationSerializer(
+                    data={"name": "shelf", "organization": str(org.pk)},
+                    context={"request": request},
+                )
+                self.assertEqual(serializer.is_valid(), allowed, serializer.errors)

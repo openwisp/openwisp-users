@@ -4,7 +4,9 @@ from django.contrib import admin
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.contrib.messages.storage.cookie import CookieStorage
+from django.db import connection
 from django.test import RequestFactory, TestCase
+from django.test.utils import CaptureQueriesContext
 from django.urls import resolve, reverse
 
 from openwisp_users.admin import UserAdmin
@@ -689,3 +691,40 @@ class TestMultitenancy(TestMultitenancyMixin, TestCase):
         form = model_admin.get_form(request)()
         self.assertEqual(list(form.fields["book"].queryset), [managed_book])
         self.assertNotIn(unmanaged_book, form.fields["book"].queryset)
+
+    def test_editable_changelist_query_count_does_not_scale_with_rows(self):
+        org = self._create_org(name="query-org")
+        for index in range(10):
+            self._create_shelf(name=f"shelf-{index}", organization=org)
+        self.client.force_login(self._get_admin())
+        model_admin = admin.site._registry[Shelf]
+        with (
+            mock.patch.object(model_admin, "list_display", ("id", "name")),
+            mock.patch.object(model_admin, "list_editable", ("name",)),
+            CaptureQueriesContext(connection) as queries,
+        ):
+            response = self.client.get(reverse("admin:testapp_shelf_changelist"))
+        self.assertEqual(response.status_code, 200)
+        organization_queries = [
+            query
+            for query in queries.captured_queries
+            if 'FROM "openwisp_users_organization"' in query["sql"]
+        ]
+        self.assertLessEqual(len(organization_queries), 2)
+
+    def test_editable_changelist_preloads_parent_organization(self):
+        org = self._create_org(name="parent-query-org")
+        for index in range(3):
+            book = self._create_book(name=f"parent-book-{index}", organization=org)
+            Library.objects.create(name=f"library-{index}", book=book)
+        request = RequestFactory().get(reverse("admin:testapp_library_changelist"))
+        request.user = self._get_admin()
+        request.resolver_match = resolve(request.path)
+        model_admin = LibraryParentAdmin(Library, admin.site)
+        with mock.patch.object(model_admin, "list_editable", ("name",)):
+            with self.assertNumQueries(1):
+                organizations = [
+                    model_admin.get_object_organization(obj)
+                    for obj in model_admin.get_queryset(request)
+                ]
+        self.assertEqual(organizations, [org] * 3)

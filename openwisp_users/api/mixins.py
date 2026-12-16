@@ -11,7 +11,7 @@ from rest_framework.exceptions import NotFound
 from rest_framework.exceptions import ValidationError as SerializerValidationError
 from rest_framework.fields import empty
 from rest_framework.permissions import IsAuthenticated
-from rest_framework.relations import PrimaryKeyRelatedField
+from rest_framework.relations import PrimaryKeyRelatedField, RelatedField
 
 from .authentication import BearerAuthentication
 from .permissions import (
@@ -226,8 +226,11 @@ class FilterSerializerByOrganization(OrgLookup):
             if (
                 not field.read_only
                 and field.source == "organization"
-                and getattr(field, "queryset", None) is None
                 and callable(getattr(field, "get_queryset", None))
+                and (
+                    getattr(field, "queryset", None) is None
+                    or type(field).get_queryset is not RelatedField.get_queryset
+                )
             ):
                 # Dynamic fields may ignore their queryset attribute entirely.
                 # Validate the resolved organization before the serializer saves it.
@@ -299,8 +302,11 @@ class FilterSerializerByOrganization(OrgLookup):
         relation = field
         field = getattr(relation, "child_relation", relation)
         queryset = getattr(field, "queryset", None)
-        if queryset is None:
-            if not field.read_only and callable(getattr(field, "get_queryset", None)):
+        if not field.read_only and callable(getattr(field, "get_queryset", None)):
+            if (
+                queryset is None
+                or type(field).get_queryset is not RelatedField.get_queryset
+            ):
                 # Dynamic fields can ignore queryset, so check the resolved object.
                 def validate_related_object(obj):
                     if not self._organization_relation_is_valid(obj.__class__):
@@ -331,6 +337,7 @@ class FilterSerializerByOrganization(OrgLookup):
                             validate_related_object(obj)
 
                     relation.validators.append(validate_related_objects)
+        if queryset is None:
             return
         # Some related models, such as User, have no organization field.
         # Leave their querysets unchanged for superusers and anonymous users.

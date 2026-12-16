@@ -14,6 +14,7 @@ from .widgets import SHARED_SYSTEMWIDE_LABEL, OrganizationAutocompleteSelect
 
 User = get_user_model()
 OrganizationUser = load_model("openwisp_users", "OrganizationUser")
+Organization = load_model("openwisp_users", "Organization")
 
 
 class MultitenantAdminMixin(object):
@@ -56,6 +57,31 @@ class MultitenantAdminMixin(object):
         objects associated to organizations he/she is associated with
         """
         qs = super().get_queryset(request)
+        if (
+            self.disabled_organization_write_protection
+            and getattr(self, "list_editable", ())
+            and request.resolver_match
+            and request.resolver_match.url_name
+            == f"{self.model._meta.app_label}_{self.model._meta.model_name}_changelist"
+            and type(self).get_object_organization
+            is MultitenantAdminMixin.get_object_organization
+        ):
+            path = "organization"
+            if not hasattr(self.model, "organization") and self.multitenant_parent:
+                path = f"{self.multitenant_parent}__organization"
+            model = self.model
+            try:
+                for part in path.split("__"):
+                    field = model._meta.get_field(part)
+                    if not (field.concrete and (field.many_to_one or field.one_to_one)):
+                        break
+                    model = field.related_model
+                else:
+                    if model == Organization:
+                        # Row permission checks otherwise fetch each organization.
+                        qs = qs.select_related(path)
+            except FieldDoesNotExist:
+                pass
         user = request.user
         if self.model == User:
             return self.multitenant_behaviour_for_user_admin(request)
