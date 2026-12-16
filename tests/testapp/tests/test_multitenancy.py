@@ -11,7 +11,7 @@ from openwisp_users.admin import UserAdmin
 from openwisp_users.multitenancy import MultitenantAdminMixin
 
 from ..admin import BookInline, LibraryParentAdmin, ShelfAdmin
-from ..models import Book, Config, Library, Shelf
+from ..models import Book, Bookmark, Config, Library, Shelf
 from .mixins import TestMultitenancyMixin
 
 User = get_user_model()
@@ -651,3 +651,41 @@ class TestMultitenancy(TestMultitenancyMixin, TestCase):
             [active_library, disabled_library],
             ordered=False,
         )
+
+    def test_chained_parent_rejects_disabled_organization_on_create(self):
+        class ChainedParentAdmin(MultitenantAdminMixin, admin.ModelAdmin):
+            multitenant_parent = "book__shelf"
+            fields = ("book", "user")
+
+        org = self._create_org(name="disabled-chain")
+        shelf = self._create_shelf(name="chain-shelf", organization=org)
+        book = self._create_book(name="chain-book", organization=org, shelf=shelf)
+        managed_org = self._create_org(name="managed-chain")
+        managed_shelf = self._create_shelf(
+            name="managed-shelf", organization=managed_org
+        )
+        managed_book = self._create_book(
+            name="managed-book", organization=managed_org, shelf=managed_shelf
+        )
+        unmanaged_org = self._create_org(name="unmanaged-chain")
+        unmanaged_shelf = self._create_shelf(
+            name="unmanaged-shelf", organization=unmanaged_org
+        )
+        unmanaged_book = self._create_book(
+            name="unmanaged-book", organization=unmanaged_org, shelf=unmanaged_shelf
+        )
+        user = self._create_user()
+        manager = self._create_administrator(organizations=[managed_org])
+        org.is_active = False
+        org.save()
+        request = RequestFactory().post("/")
+        request.user = self._get_admin()
+        model_admin = ChainedParentAdmin(Bookmark, admin.site)
+        form = model_admin.get_form(request)(data={"book": book.pk, "user": user.pk})
+        self.assertEqual(
+            form.is_valid(), False, "Disabled parent must not be selectable"
+        )
+        request.user = manager
+        form = model_admin.get_form(request)()
+        self.assertEqual(list(form.fields["book"].queryset), [managed_book])
+        self.assertNotIn(unmanaged_book, form.fields["book"].queryset)

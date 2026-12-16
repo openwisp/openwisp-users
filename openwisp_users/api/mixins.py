@@ -222,6 +222,34 @@ class FilterSerializerByOrganization(OrgLookup):
         if not user.is_superuser and not user.is_anonymous:
             organization_filter = getattr(user, self._user_attr)
         for name, field in self.fields.items():
+            if (
+                not field.read_only
+                and field.source == "organization"
+                and getattr(field, "queryset", None) is None
+                and callable(getattr(field, "get_queryset", None))
+            ):
+                # Dynamic fields may ignore their queryset attribute entirely.
+                # Validate the resolved organization before the serializer saves it.
+                def validate_organization(organization):
+                    view = self.context.get("view")
+                    current = getattr(self.instance, "organization_id", None)
+                    keep_current = (
+                        getattr(view, "allow_disabled_organization_writes", False)
+                        and current == organization.pk
+                        and not organization.is_active
+                    )
+                    if not organization.is_active and not keep_current:
+                        raise SerializerValidationError(_("Organization is disabled."))
+                    if organization_filter is not None and (
+                        str(organization.pk) not in organization_filter
+                        and not keep_current
+                    ):
+                        raise SerializerValidationError(
+                            _("Organization is not available.")
+                        )
+
+                field.validators.append(validate_organization)
+                continue
             if name == "organization" and not field.read_only:
                 self._filter_organization_field(field, organization_filter)
             else:

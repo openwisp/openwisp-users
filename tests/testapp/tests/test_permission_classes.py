@@ -829,3 +829,57 @@ class TestPermissionClasses(TestMultitenancyMixin, TestCase):
                 template.refresh_from_db()
                 self.assertEqual(template.organization_id, org.pk)
                 self.assertEqual(template.name, "renamed")
+
+    def test_dynamic_organization_queryset_rejects_disabled_organization(self):
+        class OrganizationSlug(serializers.SlugRelatedField):
+            def get_queryset(self):
+                return load_model("openwisp_users", "Organization").objects.all()
+
+        class ShelfSerializer(
+            FilterSerializerByOrgManaged, serializers.ModelSerializer
+        ):
+            organization = serializers.PrimaryKeyRelatedField(read_only=True)
+            organization_slug = OrganizationSlug(
+                source="organization", slug_field="slug"
+            )
+
+            class Meta:
+                model = Shelf
+                fields = ("name", "organization", "organization_slug")
+
+        class ShelfView(ListCreateAPIView):
+            serializer_class = ShelfSerializer
+            queryset = Shelf.objects.all()
+            permission_classes = ()
+
+        org = self._create_org(name="disabled-slug", is_active=False)
+        managed_org = self._create_org(name="managed-slug")
+        unmanaged_org = self._create_org(name="unmanaged-slug")
+        manager = self._create_administrator(organizations=[managed_org])
+        request = APIRequestFactory().post(
+            "/", {"name": "forbidden", "organization_slug": org.slug}, format="json"
+        )
+        force_authenticate(request, user=self._get_admin())
+        response = ShelfView.as_view()(request)
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(Shelf.objects.filter(name="forbidden").exists(), False)
+
+        request = APIRequestFactory().post(
+            "/",
+            {"name": "unmanaged", "organization_slug": unmanaged_org.slug},
+            format="json",
+        )
+        force_authenticate(request, user=manager)
+        response = ShelfView.as_view()(request)
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(Shelf.objects.filter(name="unmanaged").exists(), False)
+
+        request = APIRequestFactory().post(
+            "/",
+            {"name": "managed", "organization_slug": managed_org.slug},
+            format="json",
+        )
+        force_authenticate(request, user=manager)
+        response = ShelfView.as_view()(request)
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(Shelf.objects.get(name="managed").organization, managed_org)

@@ -3146,6 +3146,48 @@ class TestUsersAdmin(
         self.assertContains(response, managed_org.name)
         self.assertNotContains(response, hidden_org.name)
 
+    def test_disabled_organization_changelist_cannot_change_name(self):
+        org = self._create_org(name="Disabled org", is_active=False)
+        self.client.force_login(self._get_admin())
+        model_admin = django_admin.site._registry[Organization]
+        with patch.object(
+            model_admin, "list_display", ("is_active", "name")
+        ), patch.object(model_admin, "list_editable", ("name",)):
+            self.client.post(
+                reverse(f"admin:{self.app_label}_organization_changelist"),
+                {
+                    "form-TOTAL_FORMS": "1",
+                    "form-INITIAL_FORMS": "1",
+                    "form-0-id": str(org.pk),
+                    "form-0-name": "Modified while disabled",
+                    "_save": "Save",
+                },
+            )
+        org.refresh_from_db()
+        self.assertEqual(org.name, "Disabled org")
+
+    def test_disabled_organization_changelist_allows_reactivation_only(self):
+        org = self._create_org(name="Disabled org", is_active=False)
+        self.client.force_login(self._get_admin())
+        model_admin = django_admin.site._registry[Organization]
+        with patch.object(
+            model_admin, "list_display", ("id", "name", "is_active")
+        ), patch.object(model_admin, "list_editable", ("name", "is_active")):
+            self.client.post(
+                reverse(f"admin:{self.app_label}_organization_changelist"),
+                {
+                    "form-TOTAL_FORMS": "1",
+                    "form-INITIAL_FORMS": "1",
+                    "form-0-id": str(org.pk),
+                    "form-0-name": "Modified while disabled",
+                    "form-0-is_active": "on",
+                    "_save": "Save",
+                },
+            )
+        org.refresh_from_db()
+        self.assertEqual(org.name, "Disabled org")
+        self.assertEqual(org.is_active, True)
+
 
 class TestBasicUsersIntegration(
     TestOrganizationMixin, TestUserAdditionalFieldsMixin, TestCase

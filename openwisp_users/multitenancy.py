@@ -261,11 +261,17 @@ class MultitenantAdminMixin(object):
             if keep_disabled_org_pk is not None:
                 allowed |= Q(pk=keep_disabled_org_pk)
             org_field.queryset = org_field.queryset.filter(allowed)
-        active_or_shared = Q(organization__is_active=True) | Q(organization=None)
         for field_name in self.multitenant_shared_relations:
-            if field_name not in fields:
+            form_field_name, separator, parent_path = field_name.partition("__")
+            if form_field_name not in fields:
                 continue
-            field = fields[field_name]
+            field = fields[form_field_name]
+            organization_path = (
+                f"{parent_path}__organization" if separator else "organization"
+            )
+            active_or_shared = Q(**{f"{organization_path}__is_active": True}) | Q(
+                **{organization_path: None}
+            )
             field.queryset = field.queryset.filter(active_or_shared)
         if user.is_superuser and org_field and not org_field.required:
             org_field.empty_label = SHARED_SYSTEMWIDE_LABEL
@@ -280,11 +286,17 @@ class MultitenantAdminMixin(object):
                 org_field.queryset = org_field.queryset.filter(managed)
                 org_field.empty_label = None
                 org_field.required = True
-            q = Q(organization__in=orgs_pk) | Q(organization=None)
             for field_name in self.multitenant_shared_relations:
-                if field_name not in fields:
+                form_field_name, separator, parent_path = field_name.partition("__")
+                if form_field_name not in fields:
                     continue
-                field = fields[field_name]
+                field = fields[form_field_name]
+                organization_path = (
+                    f"{parent_path}__organization" if separator else "organization"
+                )
+                q = Q(**{f"{organization_path}__in": orgs_pk}) | Q(
+                    **{organization_path: None}
+                )
                 field.queryset = field.queryset.filter(q)
 
     def get_form(self, request, obj=None, **kwargs):
@@ -346,6 +358,12 @@ class MultitenantAdminMixin(object):
                 if not model_admin.has_change_permission(request, form.instance):
                     for field_name in model_admin.list_editable:
                         form.fields.pop(field_name, None)
+                elif form.instance.pk:
+                    for field_name in model_admin.get_readonly_fields(
+                        request, form.instance
+                    ):
+                        if field_name in form.fields:
+                            form.fields[field_name].disabled = True
 
         return ChangelistFormSet
 
