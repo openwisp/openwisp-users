@@ -1,14 +1,23 @@
+from types import SimpleNamespace
+
 from django.contrib.auth import get_user_model
-from django.test import TestCase
+from django.test import SimpleTestCase, TestCase
 from django.urls import reverse
 from packaging.version import parse as version_parse
 from rest_framework import VERSION as REST_FRAMEWORK_VERSION
+from rest_framework import serializers
 from swapper import load_model
 
+from openwisp_users.api.mixins import (
+    FilterSerializerByOrgManaged,
+    FilterSerializerByOrgMembership,
+    FilterSerializerByOrgOwned,
+)
 from openwisp_users.api.throttling import AuthRateThrottle
 from openwisp_utils.tests import AssertNumQueriesSubTestMixin
 
-from ..models import Book, Library, Shelf, Tag
+from ..models import Book, Library, Shelf, Tag, Template
+from ..serializers import BookWithNestedShelfSerializer
 from .mixins import TestMultitenancyMixin
 
 OrganizationUser = load_model("openwisp_users", "OrganizationUser")
@@ -308,6 +317,19 @@ class TestFilterClasses(AssertNumQueriesSubTestMixin, TestMultitenancyMixin, Tes
         self.assertEqual(response.status_code, 201)
         self.assertEqual(Shelf.objects.count(), 3)
         self.assertEqual(Book.objects.count(), 3)
+        data["shelf"]["organization"] = self._get_org("org_b").pk
+        response = self.client.post(
+            url,
+            data,
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {token}",
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(
+            response.data["shelf"]["organization"][0].code, "does_not_exist"
+        )
+        self.assertEqual(Shelf.objects.count(), 3)
+        self.assertEqual(Book.objects.count(), 3)
 
     def test_post_book_nested_shelf_rejects_disabled_organization(self):
         org = self._get_org("org_a")
@@ -469,3 +491,193 @@ class TestFilterClasses(AssertNumQueriesSubTestMixin, TestMultitenancyMixin, Tes
             url, {"format": "api"}, HTTP_AUTHORIZATION=f"Bearer {token}"
         )
         self._assert_django_filters_shelf_options(response, self.shelf_a, self.shelf_b)
+
+    def test_partial_nested_rejection_does_not_create_shelf(self):
+        class Wrapper(FilterSerializerByOrgManaged, serializers.Serializer):
+            organization = serializers.PrimaryKeyRelatedField(
+                queryset=load_model("openwisp_users", "Organization").objects.all()
+            )
+            book = BookWithNestedShelfSerializer()
+
+        class Parent(serializers.Serializer):
+            wrapper = Wrapper()
+
+        org = self._get_org("org_a")
+        user = self._create_administrator()
+        self._create_org_user(user=user, is_admin=True, organization=org)
+        serializer = Parent(
+            data={
+                "wrapper": {
+                    "book": {
+                        "name": "nested-book",
+                        "author": "author",
+                        "organization": str(org.pk),
+                        "shelf": {"name": "unexpected", "organization": str(org.pk)},
+                    }
+                }
+            },
+            partial=True,
+            context={"request": SimpleNamespace(user=user, method="PATCH")},
+        )
+        self.assertFalse(serializer.is_valid())
+        self.assertEqual(
+            serializer.errors["wrapper"]["organization"][0].code, "required"
+        )
+        self.assertFalse(Shelf.objects.filter(name="unexpected").exists())
+        data = serializer.initial_data["wrapper"]
+        for method in ("POST", "PUT"):
+            with self.subTest(method=method):
+                serializer = Wrapper(
+                    data=data,
+                    context={"request": SimpleNamespace(user=user, method=method)},
+                )
+                self.assertFalse(serializer.is_valid())
+                self.assertEqual(serializer.errors["organization"][0].code, "required")
+                self.assertFalse(Shelf.objects.filter(name="unexpected").exists())
+
+
+class TestSerializerOrganizationField(SimpleTestCase):
+    def test_organization_default(self):
+        user = SimpleNamespace(
+            is_anonymous=False,
+            is_superuser=False,
+            organizations_dict={},
+            organizations_managed=[],
+            organizations_owned=[],
+        )
+        for mixin in (
+            FilterSerializerByOrgMembership,
+            FilterSerializerByOrgManaged,
+            FilterSerializerByOrgOwned,
+        ):
+
+            class TemplateSerializer(mixin, serializers.ModelSerializer):
+                class Meta:
+                    model = Template
+                    fields = ("organization",)
+                    # DRF 3.16+ supplies this default for nullable fields in
+                    # multi-field uniqueness constraints.
+                    extra_kwargs = {"organization": {"default": None}}
+
+            for is_superuser in (False, True):
+                user.is_superuser = is_superuser
+
+                with self.subTest(
+                    mixin=mixin.__name__, superuser=is_superuser, method="PUT"
+                ):
+                    serializer = TemplateSerializer(
+                        instance=Template(),
+                        data={},
+                        context={"request": SimpleNamespace(user=user, method="PUT")},
+                    )
+                    self.assertFalse(
+                        serializer.is_valid(),
+                        "A full update must require an explicit organization.",
+                    )
+                    self.assertEqual(
+                        serializer.errors["organization"][0].code, "required"
+                    )
+                    self.assertIs(
+                        serializer.fields["organization"].default, serializers.empty
+                    )
+
+                with self.subTest(
+                    mixin=mixin.__name__, superuser=is_superuser, method="PATCH"
+                ):
+                    serializer = TemplateSerializer(
+                        instance=Template(),
+                        data={},
+                        partial=True,
+                        context={"request": SimpleNamespace(user=user, method="PATCH")},
+                    )
+                    self.assertTrue(serializer.is_valid(), serializer.errors)
+                    self.assertNotIn("organization", serializer.validated_data)
+
+    def test_nested_organization_uses_request_context(self):
+        user = SimpleNamespace(
+            is_anonymous=False, is_superuser=False, organizations_managed=[]
+        )
+        request = SimpleNamespace(user=user)
+        serializer = BookWithNestedShelfSerializer(context={"request": request})
+        organization = serializer.fields["shelf"].fields["organization"]
+        self.assertTrue(
+            organization.required,
+            "The nested serializer must require an explicit organization.",
+        )
+        self.assertFalse(organization.allow_null)
+        self.assertIs(organization.default, serializers.empty)
+
+    def test_nested_organization_on_partial_write(self):
+        class ShelfSerializer(
+            FilterSerializerByOrgManaged, serializers.ModelSerializer
+        ):
+            class Meta:
+                model = Shelf
+                fields = ("name", "organization")
+
+        class NestedShelfSerializer(serializers.Serializer):
+            shelf = ShelfSerializer()
+
+            def get_fields(self):
+                fields = super().get_fields()
+                # The rule applies even when the parent will update, not replace,
+                # the existing nested object.
+                fields["shelf"].instance = self.instance.shelf
+                return fields
+
+        user = SimpleNamespace(
+            is_anonymous=False, is_superuser=False, organizations_managed=[]
+        )
+        request = SimpleNamespace(user=user, method="PATCH")
+        context = {"request": request}
+
+        for parent in (Book(), Book(shelf=Shelf(name="Original"))):
+            with self.subTest(existing_shelf=parent.shelf is not None):
+                serializer = NestedShelfSerializer(
+                    parent,
+                    data={"shelf": {"name": "Renamed"}},
+                    partial=True,
+                    context=context,
+                )
+                self.assertFalse(serializer.is_valid())
+                self.assertEqual(
+                    serializer.errors["shelf"]["organization"][0].code, "required"
+                )
+
+        with self.subTest("PATCH does not include the shelf"):
+            serializer = NestedShelfSerializer(
+                Book(shelf=Shelf()), data={}, partial=True, context=context
+            )
+            self.assertTrue(serializer.is_valid(), serializer.errors)
+            self.assertNotIn("shelf", serializer.validated_data)
+
+        with self.subTest("Bulk PATCH"):
+            serializer = ShelfSerializer(
+                [Shelf(name="Original")],
+                data=[{"name": "Renamed"}],
+                many=True,
+                partial=True,
+                context=context,
+            )
+            self.assertFalse(serializer.is_valid())
+            self.assertEqual(serializer.errors[0]["organization"][0].code, "required")
+
+        with self.subTest("Invalid nested input"):
+            serializer = NestedShelfSerializer(
+                Book(), data={"shelf": 1}, partial=True, context=context
+            )
+            self.assertFalse(serializer.is_valid())
+            self.assertEqual(
+                serializer.errors["shelf"]["non_field_errors"][0].code, "invalid"
+            )
+
+        with self.subTest("Superuser explicitly chooses a shared shelf"):
+            user.is_superuser = True
+            serializer = NestedShelfSerializer(
+                Book(),
+                data={"shelf": {"name": "Shared", "organization": None}},
+                partial=True,
+                context=context,
+            )
+            self.assertTrue(serializer.is_valid(), serializer.errors)
+            self.assertIsNone(serializer.validated_data["shelf"]["organization"])

@@ -310,6 +310,10 @@ The ``FilterSerializerByOrgMembership``, ``FilterSerializerByOrgManaged``
 and ``FilterSerializerByOrgOwned`` can be used to solve this issue.
 
 These serializers do not allow non-superusers to create shared objects.
+When ``organization`` is writable, POST and PUT must include it. A
+superuser can explicitly send ``null`` to create a shared object. PATCH
+can omit it on the main object, but must include it for nested objects and
+bulk items with a required, writable ``organization`` field.
 
 .. _multi_tenant_serializers_disabled_org:
 

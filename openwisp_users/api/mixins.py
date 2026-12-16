@@ -1,3 +1,5 @@
+from collections.abc import Mapping
+
 import swapper
 from django.core.exceptions import FieldDoesNotExist, ValidationError
 from django.db.models import ForeignKey, ManyToManyField, Q
@@ -6,6 +8,8 @@ from django_filters import rest_framework as filters
 from django_filters.filters import QuerySetRequestMixin as BaseQuerySetRequestMixin
 from rest_framework.authentication import SessionAuthentication
 from rest_framework.exceptions import NotFound
+from rest_framework.exceptions import ValidationError as SerializerValidationError
+from rest_framework.fields import empty
 from rest_framework.permissions import IsAuthenticated
 
 from .authentication import BearerAuthentication
@@ -188,6 +192,23 @@ class FilterSerializerByOrganization(OrgLookup):
     def _user_attr(self):
         raise NotImplementedError()
 
+    def get_fields(self):
+        fields = super().get_fields()
+        organization_field = fields.get("organization")
+        if (
+            organization_field is None
+            or organization_field.read_only
+            or "request" not in self.context
+        ):
+            return fields
+        # DRF binds nested serializers before it builds their fields. Wait for
+        # that binding so the nested serializer can use the parent's request.
+        # Require the organization so DRF cannot default it to None and let
+        # non-superusers create shared objects.
+        organization_field.required = True
+        organization_field.default = empty
+        return fields
+
     def filter_fields(self):
         """
         Limit submitted relationships and rendered choices in the browsable API.
@@ -280,9 +301,37 @@ class FilterSerializerByOrganization(OrgLookup):
         self._filter_fields_once()
 
     def to_internal_value(self, data):
-        # A many=True child may bind before the root has request context, so
-        # restrict its fields now, before DRF validates submitted relations.
+        """Check the organization before validating nested fields.
+
+        A nested serializer may create objects during validation. Reject a
+        missing organization first so it cannot create objects on a failed request.
+        For nested and bulk PATCH requests, require the organization even on
+        updates because the serializer may create or replace objects.
+        """
+        # A many=True child may bind before the root has request context.
         self._filter_fields_once()
+        # In a PATCH request, the main object can keep its organization.
+        if (
+            (self.parent is None and self.root.partial)
+            # If data is not a dictionary-like object, let DRF handle its rejection.
+            or not isinstance(data, Mapping)
+        ):
+            return super().to_internal_value(data)
+        organization_field = self.fields.get("organization")
+        # In POST, PUT, and nested or bulk PATCH requests, require the
+        # organization field to prevent non-superusers from creating shared
+        # objects by leaving it out.
+        if (
+            "request" in self.context
+            and organization_field is not None
+            and not organization_field.read_only
+            and organization_field.required
+            and organization_field.get_value(data) is empty
+        ):
+            raise SerializerValidationError(
+                {"organization": [organization_field.error_messages["required"]]},
+                code="required",
+            )
         return super().to_internal_value(data)
 
 

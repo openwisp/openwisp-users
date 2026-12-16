@@ -286,7 +286,7 @@ class TestPermissionClasses(TestMultitenancyMixin, TestCase):
         with self.subTest("Test updating template"):
             response = self.client.put(
                 reverse("test_template_detail", args=[template.id]),
-                data={"name": "Name changed"},
+                data={"name": "Name changed", "organization": None},
                 content_type="application/json",
                 **auth,
             )
@@ -459,7 +459,7 @@ class TestPermissionClasses(TestMultitenancyMixin, TestCase):
             shared_url = reverse("test_template_detail", args=[shared_template.pk])
             response = self.client.put(
                 shared_url,
-                data={"name": "shared-renamed"},
+                data={"name": "shared-renamed", "organization": None},
                 content_type="application/json",
                 **auth,
             )
@@ -528,7 +528,7 @@ class TestPermissionClasses(TestMultitenancyMixin, TestCase):
             detail_url=allowed_url,
             roles=("superuser",),
             operations=("update",),
-            update_payload={"name": "t-optout-up"},
+            update_payload={"name": "t-optout-up", "organization": str(org.pk)},
             superuser_expected={"update": {"status": 200, "unchanged": False}},
         )
         template.refresh_from_db()
@@ -798,3 +798,34 @@ class TestPermissionClasses(TestMultitenancyMixin, TestCase):
                 view = view_class()
                 view.request = request
                 self.assertEqual(list(view.get_queryset()), [shelf])
+
+    def test_template_organization_required(self):
+        org = self._get_org()
+        manager = self._create_administrator(organizations=[org])
+        for user in (manager, self._get_admin()):
+            token = self._obtain_auth_token(username=user)
+            auth = {
+                "HTTP_AUTHORIZATION": f"Bearer {token}",
+                "content_type": "application/json",
+            }
+            template = self._create_template(organization=org)
+            detail = reverse("test_template_detail", args=[template.pk])
+            for method, url in (
+                ("POST", reverse("test_template_list")),
+                ("PUT", detail),
+            ):
+                with self.subTest(method=method, superuser=user.is_superuser):
+                    response = getattr(self.client, method.lower())(
+                        url, {"name": "updated"}, **auth
+                    )
+                    self.assertEqual(response.status_code, 400)
+                    self.assertEqual(response.data["organization"][0].code, "required")
+                    self.assertFalse(Template.objects.filter(name="updated").exists())
+
+            # PATCH can omit the organization when updating a non-nested object.
+            with self.subTest(method="PATCH", superuser=user.is_superuser):
+                response = self.client.patch(detail, {"name": "renamed"}, **auth)
+                self.assertEqual(response.status_code, 200)
+                template.refresh_from_db()
+                self.assertEqual(template.organization_id, org.pk)
+                self.assertEqual(template.name, "renamed")
