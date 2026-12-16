@@ -249,6 +249,8 @@ class FilterSerializerByOrganization(OrgLookup):
                         )
 
                 field.validators.append(validate_organization)
+                if organization_filter is not None:
+                    field.allow_null = False
                 continue
             if name == "organization" and not field.read_only:
                 self._filter_organization_field(field, organization_filter)

@@ -840,7 +840,7 @@ class TestPermissionClasses(TestMultitenancyMixin, TestCase):
         ):
             organization = serializers.PrimaryKeyRelatedField(read_only=True)
             organization_slug = OrganizationSlug(
-                source="organization", slug_field="slug"
+                source="organization", slug_field="slug", allow_null=True
             )
 
             class Meta:
@@ -873,6 +873,22 @@ class TestPermissionClasses(TestMultitenancyMixin, TestCase):
         response = ShelfView.as_view()(request)
         self.assertEqual(response.status_code, 400)
         self.assertEqual(Shelf.objects.filter(name="unmanaged").exists(), False)
+
+        request = APIRequestFactory().post(
+            "/", {"name": "null-manager", "organization_slug": None}, format="json"
+        )
+        force_authenticate(request, user=manager)
+        response = ShelfView.as_view()(request)
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(Shelf.objects.filter(name="null-manager").exists(), False)
+
+        request = APIRequestFactory().post(
+            "/", {"name": "null-admin", "organization_slug": None}, format="json"
+        )
+        force_authenticate(request, user=self._get_admin())
+        response = ShelfView.as_view()(request)
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(Shelf.objects.get(name="null-admin").organization, None)
 
         request = APIRequestFactory().post(
             "/",
