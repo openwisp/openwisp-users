@@ -305,6 +305,12 @@ class TestDisabledOrgAdminMixin(TestDisabledOrgMixin):
                     organizations.filter(is_active=True).exists(),
                     "No active organization is selectable.",
                 )
+                if organization is not None:
+                    self.assertEqual(
+                        organizations.filter(pk=organization.pk).exists(),
+                        True,
+                        "The supplied active organization is not selectable.",
+                    )
                 self.client.logout()
 
     def _test_disabled_org_admin_crud(

@@ -9,7 +9,7 @@ from django.contrib.auth.models import AbstractUser as BaseUser
 from django.contrib.auth.models import UserManager as BaseUserManager
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
-from django.db import models, transaction
+from django.db import models, router, transaction
 from django.db.models import OuterRef, Subquery
 from django.template.loader import render_to_string
 from django.utils import timezone, translation
@@ -494,22 +494,32 @@ class BaseOrganization(models.Model):
         check_status = not is_new and (
             update_fields is None or "is_active" in update_fields
         )
-        previous_is_active = None
-        if check_status:
+        if not check_status:
+            return super().save(*args, **kwargs)
+        using = kwargs.get("using") or router.db_for_write(
+            self.__class__, instance=self
+        )
+        kwargs["using"] = using
+        # Hold the row lock until the save commits so overlapping saves cannot
+        # read the same old status and miss or duplicate transition signals.
+        with transaction.atomic(using=using):
             previous_is_active = (
-                self.__class__.objects.using(kwargs.get("using") or self._state.db)
+                self.__class__.objects.using(using)
+                .select_for_update()
                 .filter(pk=self.pk)
                 .values_list("is_active", flat=True)
                 .first()
             )
-        super().save(*args, **kwargs)
-        if check_status and self.is_active != previous_is_active:
-            signal = organization_enabled if self.is_active else organization_disabled
-            instance = copy.copy(self)
-            transaction.on_commit(
-                lambda: signal.send(sender=self.__class__, instance=instance),
-                using=self._state.db,
-            )
+            super().save(*args, **kwargs)
+            if self.is_active != previous_is_active:
+                signal = (
+                    organization_enabled if self.is_active else organization_disabled
+                )
+                instance = copy.copy(self)
+                transaction.on_commit(
+                    lambda: signal.send(sender=self.__class__, instance=instance),
+                    using=using,
+                )
 
     def add_user(self, user, is_admin=False, **kwargs):
         """

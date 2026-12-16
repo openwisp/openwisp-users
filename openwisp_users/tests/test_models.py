@@ -1,11 +1,12 @@
 from smtplib import SMTPException
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 
 from allauth.account.models import EmailAddress, get_emailconfirmation_model
 from django.contrib.auth import get_user_model
 from django.core import mail
 from django.core.exceptions import ValidationError
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, connection, transaction
+from django.db.models import QuerySet
 from django.db.models.signals import post_save
 from django.templatetags.l10n import localize
 from django.test import TestCase, TransactionTestCase, override_settings
@@ -1612,3 +1613,22 @@ class TestOrganizationSignalsTransaction(TestOrganizationMixin, TransactionTestC
         org.full_clean()
         org.save()
         self.assertEqual(user1.is_member(org), False)
+
+    def test_status_save_locks_organization_inside_transaction(self):
+        org = self._create_org(name="atomic-status-change")
+        select_for_update = QuerySet.select_for_update
+
+        def lock_organization(queryset, **kwargs):
+            # SQLite does not enforce the transaction boundary for row locks.
+            self.assertEqual(connection.in_atomic_block, True)
+            return select_for_update(queryset, **kwargs)
+
+        with patch.object(
+            QuerySet, "select_for_update", autospec=True, side_effect=lock_organization
+        ) as lock:
+            org.is_active = False
+            org.save(update_fields=["is_active"])
+        lock.assert_called_once_with(ANY)
+        self.assertEqual(lock.call_args.args[0].model, Organization)
+        org.refresh_from_db()
+        self.assertEqual(org.is_active, False)

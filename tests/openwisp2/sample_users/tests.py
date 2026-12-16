@@ -39,6 +39,9 @@ from openwisp_users.tests.test_backends import TestBackends as BaseTestBackends
 from openwisp_users.tests.test_middlewares import (
     TestPasswordExpirationMiddleware as BaseTestPasswordExpirationMiddleware,
 )
+from openwisp_users.tests.test_models import (
+    TestOrganizationSignalsTransaction as BaseTestOrganizationSignalsTransaction,
+)
 from openwisp_users.tests.test_models import TestUsers as BaseTestUsers
 
 from .models import Group, Organization, OrganizationInlineModel
@@ -378,6 +381,10 @@ class TestPasswordChangeAPI(BaseTestPasswordChangeAPI):
     pass
 
 
+class TestOrganizationSignalsTransaction(BaseTestOrganizationSignalsTransaction):
+    pass
+
+
 del BaseTestUsersAdmin
 del BaseTestUserPasswordExpiration
 del BaseTestBasicUsersIntegration
@@ -392,3 +399,4 @@ del BaseTestAccountView
 del BaseTestPasswordExpirationMiddleware
 del BaseTestPasswordResetAPI
 del BaseTestPasswordChangeAPI
+del BaseTestOrganizationSignalsTransaction
