@@ -1426,6 +1426,7 @@ class TestUsersApi(
         save.assert_not_called()
         owner.refresh_from_db()
         self.assertEqual(owner.organization_user_id, valid_membership.pk)
+        self.assertTrue(valid_user.is_owner(organization))
 
 
 class TestUsersApiTransaction(TestOrganizationMixin, TransactionTestCase):

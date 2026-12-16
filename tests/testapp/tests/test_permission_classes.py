@@ -20,7 +20,7 @@ from openwisp_users.api.mixins import (
 from openwisp_users.api.permissions import DisabledOrgReadOnly
 from openwisp_users.api.throttling import AuthRateThrottle
 
-from ..models import Book, Shelf, Tag, Template
+from ..models import Bio, Book, Shelf, Tag, Template
 from ..serializers import BookManagerSerializer
 from ..views import TemplateDetailView, TemplateDisabledOrgWriteAllowedDetailView
 from .mixins import TestMultitenancyMixin
@@ -995,3 +995,14 @@ class TestPermissionClasses(TestMultitenancyMixin, TestCase):
             serializer.errors["organization"],
             ["Organization does not exist or is disabled."],
         )
+
+    def test_superuser_serializer_with_user_relation(self):
+        class BioSerializer(FilterSerializerByOrgManaged, serializers.ModelSerializer):
+            class Meta:
+                model = Bio
+                fields = ("website", "organization", "user")
+
+        request = APIRequestFactory().get("/")
+        request.user = User(is_superuser=True)
+        serializer = BioSerializer(context={"request": request})
+        self.assertIn("user", serializer.fields)

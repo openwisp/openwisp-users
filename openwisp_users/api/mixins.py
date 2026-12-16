@@ -301,6 +301,12 @@ class FilterSerializerByOrganization(OrgLookup):
         # Read-only and non-relational fields do not expose a queryset.
         if queryset is None:
             return
+        # Some related models, such as User, have no organization field.
+        # Leave their querysets unchanged for superusers and anonymous users.
+        if organization_filter is None and not self._organization_relation_is_valid(
+            queryset.model
+        ):
+            return
         conditions = Q(**{f"{self.org_field}__is_active": True})
         if organization_filter is None:
             # Superusers and anonymous users have no organization scope here.

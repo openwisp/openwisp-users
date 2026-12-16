@@ -2,6 +2,7 @@ import os
 
 from django.contrib import admin
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Permission
 from django.test import RequestFactory, TestCase
 from django.urls import reverse
 from swapper import load_model
@@ -101,6 +102,28 @@ class TestUsersAdmin(TestOrganizationMixin, TestCase):
         form = formset.forms[0]
         self.assertEqual(form.instance.pk, bookmark.pk)
         self.assertEqual(form.fields["book"].disabled, False)
+
+    def test_bookmark_inline_does_not_expose_other_organizations(self):
+        managed = self._create_org(name="managed", slug="managed")
+        hidden = self._create_org(name="hidden", slug="hidden")
+        manager = self._create_administrator(organizations=[managed])
+        manager.user_permissions.add(
+            *Permission.objects.filter(codename__endswith="bookmark")
+        )
+        target = self._create_user(username="target", email="target@example.com")
+        self._create_org_user(user=target, organization=managed)
+        self._create_org_user(user=target, organization=hidden)
+        book = Book.objects.create(name="Private", author="Author", organization=hidden)
+        bookmark = Bookmark.objects.create(user=target, book=book)
+        hidden.is_active = False
+        hidden.save()
+        request = RequestFactory().get("/")
+        request.user = manager
+        inline = BookmarkInline(User, admin.site)
+        formset = inline.get_formset(request, target)(
+            instance=target, queryset=inline.get_queryset(request), prefix="bookmarks"
+        )
+        self.assertNotIn(bookmark.pk, [form.instance.pk for form in formset.forms])
 
 
 class TestTemplateAdmin(TestOrganizationMixin, TestCase):

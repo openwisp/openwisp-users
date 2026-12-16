@@ -209,15 +209,18 @@ class OrganizationDetailSerializer(serializers.ModelSerializer):
                     existing_owner.first().delete()
                     return super().update(instance, validated_data)
 
-                existing_owner_user = existing_owner[0].organization_user
+                replacement = existing_owner[0]
+                existing_owner_user = replacement.organization_user
                 if org_owner.get("organization_user") != existing_owner_user:
                     org_user = org_owner.get("organization_user")
                     with transaction.atomic():
+                        # Validate before deletion, whose signal updates the cache.
+                        replacement.organization_user = org_user
+                        _full_clean_or_raise(replacement)
                         existing_owner.first().delete()
                         org_owner = OrganizationOwner(
                             organization=instance, organization_user=org_user
                         )
-                        _full_clean_or_raise(org_owner)
                         org_owner.save()
 
         instance = self.instance or self.Meta.model(**validated_data)

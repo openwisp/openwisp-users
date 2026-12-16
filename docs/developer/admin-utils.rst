@@ -72,6 +72,7 @@ find the organization through the book:
 
     class BookmarkInline(MultitenantAdminMixin, admin.StackedInline):
         model = Bookmark
+        multitenant_parent = "book"
         formset = BookmarkInlineFormSet
         fields = ("book",)
         multitenant_shared_relations = ["book"]
@@ -79,7 +80,9 @@ find the organization through the book:
 If a bookmarked book belongs to a disabled organization, the bookmark's
 fields are read-only, but the bookmark can still be deleted when the user
 can edit the parent. The inline mixin prevents selecting books from
-disabled organizations when adding or editing other bookmarks.
+disabled organizations when adding or editing other bookmarks. The
+``multitenant_parent`` also restricts existing bookmarks to the user's
+managed organizations.
 
 Admin Actions
 +++++++++++++

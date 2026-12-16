@@ -107,6 +107,7 @@ class BookmarkInlineFormSet(MultitenantReadOnlyInlineFormSet):
 
 class BookmarkInline(MultitenantAdminMixin, admin.StackedInline):
     model = Bookmark
+    multitenant_parent = "book"
     formset = BookmarkInlineFormSet
     fields = ("book",)
     extra = 0
