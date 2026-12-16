@@ -89,6 +89,19 @@ header:
     # Get user list, send bearer token in authorization header
     curl http://localhost:8000/api/v1/users/user/ -H "Authorization: Bearer $TOKEN"
 
+Disabled Organizations
+----------------------
+
+The REST API enforces restrictions on :ref:`disabled organizations
+<users_disabled_organization>`.
+
+Attempts to update objects belonging to disabled organizations return
+HTTP 400 or 403, depending on the endpoint, with an error message.
+
+To re-enable an organization, a superuser must first set ``is_active`` to
+``true`` in a separate request before updating its other fields or
+assigning an owner.
+
 List of Endpoints
 -----------------
 
@@ -360,13 +373,16 @@ Change User Detail
 
     PUT /api/v1/users/user/{id}/
 
+.. _users_edit_organization_memberships:
+
 .. note::
 
-    When editing organization memberships, the organization manager flag
-    is represented internally by the ``is_admin`` field in the
-    ``organization_users`` payload. For an existing membership, omitting
-    ``is_admin`` leaves it unchanged, changing its value updates the role,
-    and sending its current value removes the membership.
+    Use the ``is_admin`` field in ``organization_users`` to manage existing
+    organization memberships:
+
+    - Omit ``is_admin`` to keep the membership unchanged.
+    - Set ``is_admin`` to a different value to change the user's role.
+    - Set ``is_admin`` to its current value to remove the membership.
 
 Patch User Detail
 ~~~~~~~~~~~~~~~~~
@@ -377,11 +393,8 @@ Patch User Detail
 
 .. note::
 
-    When patching organization memberships, the organization manager flag
-    is represented internally by the ``is_admin`` field in the
-    ``organization_users`` payload. For an existing membership, omitting
-    ``is_admin`` leaves it unchanged, changing its value updates the role,
-    and sending its current value removes the membership.
+    Organization memberships follow the same rules as in
+    :ref:`Change User Detail <users_edit_organization_memberships>`.
 
 Delete User
 ~~~~~~~~~~~

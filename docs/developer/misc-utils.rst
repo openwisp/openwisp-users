@@ -326,8 +326,8 @@ Signals
 
 - ``instance``: the organization instance that was disabled
 
-Emitted after an organization's ``is_active`` field changes from ``True``
-to ``False`` and the change has been committed to the database.
+Emitted when an existing organization is disabled (``is_active`` changes
+from ``True`` to ``False``), after the database transaction is committed.
 
 This signal is not emitted when an organization is created.
 
@@ -340,7 +340,7 @@ This signal is not emitted when an organization is created.
 
 - ``instance``: the organization instance that was enabled
 
-Emitted after an organization's ``is_active`` field changes from ``False``
-to ``True`` and the change has been committed to the database.
+Emitted when an existing organization is re-enabled (``is_active`` changes
+from ``False`` to ``True``), after the database transaction is committed.
 
 This signal is not emitted when an organization is created.

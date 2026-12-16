@@ -34,33 +34,33 @@ This class has two important attributes:
 Disabled Organization Write Protection
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-``MultitenantAdminMixin`` protects objects belonging to a :ref:`disabled
-organization <users_disabled_organization>`, including objects linked
-through ``multitenant_parent``:
+``MultitenantAdminMixin`` prevents changes to objects belonging to a
+:ref:`disabled organization <users_disabled_organization>`. This also
+applies to objects that inherit their organization through
+``multitenant_parent``.
 
-- Superusers can view and delete the objects, but cannot change them.
-  Non-superusers cannot access objects in disabled organizations through
-  this mixin, even if they have the model's view or delete permission.
-- Organization and related-object choices exclude disabled organizations,
-  including when edited from a changelist using ``list_editable``.
-- The organization admin allows superusers to re-enable the organization.
+- Superusers can view and delete these objects, but cannot change them.
+- Non-superusers cannot access these objects, regardless of their model
+  permissions.
+- Form fields exclude disabled organizations and objects belonging to them.
 
 Inlines
 +++++++
 
-When the parent belongs to a disabled organization, the mixin prevents
-adding or editing its inline rows, even if the inline does not use the
-mixin. Deleting an inline row through the form requires permission to
-change the parent.
+If the parent object belongs to a disabled organization, users cannot add
+or edit its inlines. This applies even to inlines that do not use
+``MultitenantAdminMixin``. Deleting an inline through the form requires
+permission to change the parent.
 
-An editable parent, such as a user, can also have individual inline rows
-belonging to disabled organizations. Use
-``MultitenantReadOnlyInlineFormSet`` to make those rows read-only while
-still allowing deletion.
+Some parent objects, such as users, can be edited even when some of their
+inline objects belong to disabled organizations.
 
-For an inline linked through another object, set the field on the inline
-model and the path from that field to the organization. For example, a
-bookmark linked to a book can use:
+Use ``MultitenantReadOnlyInlineFormSet`` to prevent changes to those inline
+objects while still allowing their deletion.
+
+For example, suppose a user has bookmark inlines. Each bookmark points to
+a book, and each book belongs to an organization. Configure the formset to
+find the organization through the book:
 
 .. code-block:: python
 
@@ -75,34 +75,52 @@ bookmark linked to a book can use:
         fields = ("book",)
         multitenant_shared_relations = ["book"]
 
-The formset protects existing rows. The inline mixin also filters book
-choices for new and editable rows, excluding disabled organizations.
+If a bookmarked book belongs to a disabled organization, the bookmark's
+fields are read-only, but the bookmark can still be deleted when the user
+can edit the parent. The inline mixin prevents selecting books from
+disabled organizations when adding or editing other bookmarks.
 
 Admin Actions
 +++++++++++++
 
-Actions are blocked if any selected object belongs to a disabled
-organization. The built-in ``delete_selected`` and
-``delete_selected_overridden`` actions are excluded by default. To allow
-another cleanup action, list its name in
-``disabled_organization_action_exclusions``:
+By default, admin actions cannot operate on objects belonging to disabled
+organizations. If any selected object belongs to a disabled organization,
+the entire action is blocked.
+
+The ``delete_selected`` and ``delete_selected_overridden`` actions remain
+available to users with the required permissions. To allow another cleanup
+action, list its name in ``disabled_organization_action_exclusions``:
 
 .. code-block:: python
 
     class DeviceAdmin(MultitenantAdminMixin, admin.ModelAdmin):
         disabled_organization_action_exclusions = ("deactivate_device",)
 
-An action can also exclude itself with the
-``MultitenantAdminMixin.allow_disabled_organizations`` decorator.
+Alternatively, decorate a cleanup action to allow it to operate on objects
+from disabled organizations:
 
-Customization
-+++++++++++++
+.. code-block:: python
 
-For a cleanup operation that needs to bypass write protection, set
-``disabled_organization_write_protection = False`` on its ``ModelAdmin``
-or inline. The default is ``True``. The opt-out permits all writes, so the
-integration must separately block unrelated form, inline, and action
-writes:
+    class BookAdmin(MultitenantAdminMixin, admin.ModelAdmin):
+        actions = ("delete_books",)
+
+        @admin.action(description="Delete selected books")
+        @MultitenantAdminMixin.allow_disabled_organizations
+        def delete_books(self, request, queryset):
+            queryset.delete()
+
+Disabling Write Protection
+++++++++++++++++++++++++++
+
+For cleanup operations, set
+``disabled_organization_write_protection = False`` on the ``ModelAdmin``
+or inline to disable write protection. The default is ``True``.
+
+.. warning::
+
+    Disabling this protection allows all writes otherwise blocked by it.
+    You must ensure that forms, inlines and actions allow only the intended
+    cleanup operations.
 
 .. code-block:: python
 
@@ -114,18 +132,41 @@ writes:
         disabled_organization_write_protection = False
         # other attributes
 
-An opted-out admin keeps the object's current disabled organization
-selectable so it can be saved. The opt-out does not disable field
-protection provided by ``MultitenantReadOnlyInlineFormSet``. An inline
-opt-out also does not grant permission to change the parent, which must
-allow the form submission separately.
+Disabling write protection allows an existing object to be saved without
+changing its disabled organization.
 
-Use ``multitenant_parent`` when the organization is reached through a
-parent object. For other relationships, override
-``get_object_organization()`` to return the organization. This override
-only controls write protection: also restrict the admin queryset and form
-choices to the requester's organizations and exclude disabled
-organizations from write choices.
+However, it does not make fields protected by
+``MultitenantReadOnlyInlineFormSet`` editable or grant permission to change
+the parent object.
+
+Resolving the Organization of an Object
++++++++++++++++++++++++++++++++++++++++
+
+If a book belongs to an organization and a chapter points to the book, use
+``multitenant_parent`` to protect chapters when the book's organization is
+disabled:
+
+.. code-block:: python
+
+    class ChapterAdmin(MultitenantAdminMixin, admin.ModelAdmin):
+        multitenant_parent = "book"
+
+For a relationship that cannot use ``multitenant_parent``, override
+``get_object_organization()``. For example, if a report model provides a
+``resolve_organization()`` method instead of a direct parent relationship:
+
+.. code-block:: python
+
+    class ReportAdmin(MultitenantAdminMixin, admin.ModelAdmin):
+        def get_object_organization(self, obj):
+            return obj.resolve_organization()
+
+Overriding ``get_object_organization()`` only determines which organization
+is checked for write protection. It does not enforce multi-tenancy.
+
+You must also filter the admin queryset and form fields according to the
+user's organization access. Exclude disabled organizations and their
+objects from fields used to create or edit objects.
 
 ``MultitenantOrgFilter``
 ------------------------

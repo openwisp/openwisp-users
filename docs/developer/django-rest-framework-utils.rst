@@ -137,55 +137,59 @@ Standard users will not be able to view or list shared objects.
 **Full python path**:
 ``openwisp_users.api.permissions.DisabledOrgReadOnly``.
 
-This object-level permission class blocks updates to objects belonging to
-a :ref:`disabled organization <users_disabled_organization>`. ``GET``,
-``HEAD``, ``OPTIONS`` and ``DELETE`` remain allowed.
+This object-level permission class prevents updates (``PUT`` and ``PATCH``)
+to objects belonging to a :ref:`disabled organization
+<users_disabled_organization>`.
 
-The object's organization is resolved through the view's
-``organization_field`` attribute, which defaults to ``"organization"``. An
-invalid relation path denies the write instead of failing open. Views that
-are not organization-scoped must opt out explicitly.
+Requests using ``GET``, ``HEAD``, ``OPTIONS`` and ``DELETE`` remain allowed,
+provided the user has the required permissions.
+
+``DisabledOrgReadOnly`` is included in ``ProtectedAPIMixin``'s default
+``permission_classes``.
+
+By default, this permission class checks the object's ``organization``
+field. If the organization is defined on a related object, configure the
+:ref:`organization_field <users_organization_field>` attribute on the view.
+
+Updates are denied if the configured field path is invalid. Views whose
+objects do not belong to an organization must explicitly opt out of this
+check.
 
 .. important::
 
-    ``DisabledOrgReadOnly`` guards **updates only**. It implements
-    ``has_object_permission``, which DRF does not call on ``POST``, so it
-    does **not** block creation for a disabled organization. The
-    serializer must exclude disabled organizations from its
-    ``organization`` field, for example by using
-    ``FilterSerializerByOrgMembership``, ``FilterSerializerByOrgManaged``
-    or ``FilterSerializerByOrgOwned`` mixin, or ``Organization.active``. A
-    plain ``ModelSerializer`` can still create an object for a disabled
-    organization.
+    ``DisabledOrgReadOnly`` does not prevent object creation (``POST``)
+    because Django REST Framework does not perform object-level permission
+    checks when creating objects.
 
-    Some endpoints create an object under a parent identified in the URL,
-    such as a book under a shelf. If the new object gets its organization
-    from that parent, the request may not include an ``organization``
-    field for the serializer to check. The view must check that the parent
-    belongs to an active organization before saving the new object.
+    To prevent creation for disabled organizations, use one of the
+    :ref:`multi-tenant serializer mixins
+    <multi_tenant_serializers_disabled_org>` or restrict the serializer's
+    ``organization`` field to active organizations using
+    ``Organization.active.all()``.
 
-For cleanup that requires a write other than deletion, set
-``allow_disabled_organization_writes = True`` only on a dedicated cleanup
-view. For example, a device deactivation endpoint can use the flag to let
-an authorized operator retry a failed deactivation after its organization
-is disabled. Keep ``ProtectedAPIMixin``, scope the queryset to the
-requester's authorized organizations, and use ``get_object()`` so DRF
-still checks object permissions. Do not set the flag on a general update
-view or replace its permissions with ``DisabledOrgReadOnly`` alone.
-Ordinary ``DELETE`` requests do not need this flag.
+    If the new object inherits its organization from a parent object, the
+    view must check that the parent's organization is active before
+    creating the object.
 
-``DisabledOrgReadOnly`` is already included in ``ProtectedAPIMixin``'s
-default ``permission_classes`` (see below), so views that use
-``ProtectedAPIMixin`` get this guard automatically without any extra
-configuration.
+Set ``allow_disabled_organization_writes = True`` on a view to allow
+updates to objects belonging to disabled organizations.
+
+This is useful for cleanup operations, such as retrying a failed device
+deactivation. Deleting objects does not require this option.
+
+.. warning::
+
+    Enable this option only on views dedicated to cleanup operations.
+    Continue to use ``ProtectedAPIMixin``, restrict the queryset to objects
+    the user can access, and use ``get_object()`` to enforce object-level
+    permissions.
+
+    Do not use ``DisabledOrgReadOnly`` as the only permission class.
 
 .. note::
 
-    ``Organization.active`` (django-organizations' ``ActiveOrgManager``)
-    is the canonical queryset for active organizations: use
-    ``Organization.active.all()`` when writing custom code that needs to
-    select from or filter active organizations, instead of filtering
-    ``Organization.objects`` manually.
+    Use ``Organization.active.all()`` to retrieve active organizations
+    instead of manually filtering ``Organization.objects``.
 
 ``ProtectedAPIMixin``
 ---------------------
@@ -317,13 +321,14 @@ bulk items with a required, writable ``organization`` field.
 
 .. _multi_tenant_serializers_disabled_org:
 
-These serializers also exclude :ref:`disabled organizations
+These serializers exclude :ref:`disabled organizations
 <users_disabled_organization>` from the ``organization`` field for all
-users, including superusers. Submitting a disabled organization's primary
-key returns a validation error, except when updating an existing object
-through a view with ``allow_disabled_organization_writes = True``. Such an
-update may retain the object's current disabled organization. Creation in
-or reassignment to another disabled organization remains invalid.
+users, including superusers. Attempts to create objects for disabled
+organizations or move existing objects to them return a validation error.
+
+When ``allow_disabled_organization_writes = True`` is set on the view, an
+existing object can retain its disabled organization during an update.
+It still cannot be moved to another disabled organization.
 
 Usage example:
 
