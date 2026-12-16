@@ -899,3 +899,99 @@ class TestPermissionClasses(TestMultitenancyMixin, TestCase):
         response = ShelfView.as_view()(request)
         self.assertEqual(response.status_code, 201)
         self.assertEqual(Shelf.objects.get(name="managed").organization, managed_org)
+
+    def test_static_organization_alias_respects_manager_scope(self):
+        class ShelfSerializer(
+            FilterSerializerByOrgManaged, serializers.ModelSerializer
+        ):
+            organization = serializers.PrimaryKeyRelatedField(read_only=True)
+            organization_slug = serializers.SlugRelatedField(
+                source="organization",
+                slug_field="slug",
+                queryset=load_model("openwisp_users", "Organization").objects.all(),
+            )
+
+            class Meta:
+                model = Shelf
+                fields = ("name", "organization", "organization_slug")
+
+        class ShelfView(ListCreateAPIView):
+            serializer_class = ShelfSerializer
+            queryset = Shelf.objects.all()
+            permission_classes = ()
+
+        managed_org = self._create_org(name="managed-static-slug")
+        unmanaged_org = self._create_org(name="unmanaged-static-slug")
+        disabled_org = self._create_org(name="disabled-static-slug", is_active=False)
+        manager = self._create_administrator(organizations=[managed_org])
+        request = APIRequestFactory().post(
+            "/", {"name": "managed-static", "organization_slug": managed_org.slug}
+        )
+        force_authenticate(request, user=manager)
+        response = ShelfView.as_view()(request)
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(
+            Shelf.objects.get(name="managed-static").organization, managed_org
+        )
+
+        request = APIRequestFactory().post(
+            "/", {"name": "admin-static", "organization_slug": managed_org.slug}
+        )
+        force_authenticate(request, user=self._get_admin())
+        response = ShelfView.as_view()(request)
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(
+            Shelf.objects.get(name="admin-static").organization, managed_org
+        )
+
+        request = APIRequestFactory().post(
+            "/", {"name": "unmanaged-static", "organization_slug": unmanaged_org.slug}
+        )
+        force_authenticate(request, user=manager)
+        response = ShelfView.as_view()(request)
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(Shelf.objects.filter(name="unmanaged-static").exists(), False)
+
+        request = APIRequestFactory().post(
+            "/", {"name": "disabled-static", "organization_slug": disabled_org.slug}
+        )
+        force_authenticate(request, user=self._get_admin())
+        response = ShelfView.as_view()(request)
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(Shelf.objects.filter(name="disabled-static").exists(), False)
+
+    def test_disabled_organization_slug_returns_validation_error(self):
+        class ShelfSerializer(
+            FilterSerializerByOrgManaged, serializers.ModelSerializer
+        ):
+            organization = serializers.SlugRelatedField(
+                slug_field="slug",
+                queryset=load_model("openwisp_users", "Organization").objects.all(),
+            )
+
+            class Meta:
+                model = Shelf
+                fields = ("name", "organization")
+
+        disabled_org = self._create_org(name="disabled-slug-field", is_active=False)
+        request = APIRequestFactory().post("/")
+        request.user = self._get_admin()
+        serializer = ShelfSerializer(
+            data={"name": "disabled-slug", "organization": disabled_org.slug},
+            context={"request": request},
+        )
+        self.assertEqual(serializer.is_valid(), False)
+        self.assertEqual(
+            serializer.errors["organization"],
+            ["Organization does not exist or is disabled."],
+        )
+
+        serializer = ShelfSerializer(
+            data={"name": "unknown-slug", "organization": "unknown-organization"},
+            context={"request": request},
+        )
+        self.assertEqual(serializer.is_valid(), False)
+        self.assertEqual(
+            serializer.errors["organization"],
+            ["Organization does not exist or is disabled."],
+        )

@@ -11,6 +11,7 @@ from rest_framework.exceptions import NotFound
 from rest_framework.exceptions import ValidationError as SerializerValidationError
 from rest_framework.fields import empty
 from rest_framework.permissions import IsAuthenticated
+from rest_framework.relations import PrimaryKeyRelatedField
 
 from .authentication import BearerAuthentication
 from .permissions import (
@@ -221,7 +222,7 @@ class FilterSerializerByOrganization(OrgLookup):
         organization_filter = None
         if not user.is_superuser and not user.is_anonymous:
             organization_filter = getattr(user, self._user_attr)
-        for name, field in self.fields.items():
+        for field in self.fields.values():
             if (
                 not field.read_only
                 and field.source == "organization"
@@ -252,7 +253,7 @@ class FilterSerializerByOrganization(OrgLookup):
                 if organization_filter is not None:
                     field.allow_null = False
                 continue
-            if name == "organization" and not field.read_only:
+            if field.source == "organization" and not field.read_only:
                 self._filter_organization_field(field, organization_filter)
             else:
                 self._filter_related_field(field, organization_filter)
@@ -265,7 +266,13 @@ class FilterSerializerByOrganization(OrgLookup):
         """
         # Keep disabled organizations out of writable relation fields.
         queryset = field.queryset.filter(is_active=True)
-        field.error_messages["does_not_exist"] = DISABLED_ORGANIZATION_ERROR_MESSAGE
+        if isinstance(field, PrimaryKeyRelatedField):
+            field.error_messages["does_not_exist"] = DISABLED_ORGANIZATION_ERROR_MESSAGE
+        else:
+            # Related field types use different error formatting arguments.
+            field.error_messages["does_not_exist"] = _(
+                "Organization does not exist or is disabled."
+            )
         view = self.context.get("view")
         organization = getattr(self.instance, "organization", None)
         # An opted-out view must accept the existing disabled organization

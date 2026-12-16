@@ -1394,6 +1394,39 @@ class TestUsersApi(
         user.refresh_from_db()
         self.assertIsNone(user.expiration_date)
 
+    def test_invalid_owner_is_not_saved(self):
+        organization = self._get_org()
+        other_organization = self._create_org(name="other-owner-org")
+        user = self._create_user(username="wrong-owner", email="wrong@example.com")
+        other_membership = self._create_org_user(
+            user=user, organization=other_organization
+        )
+        path = reverse("users:organization_detail", args=[organization.pk])
+        data = {"owner": {"organization_user": other_membership.pk}}
+        with mock.patch.object(OrganizationOwner, "save", autospec=True) as save:
+            response = self.client.patch(path, data, content_type="application/json")
+        self.assertEqual(response.status_code, 400)
+        save.assert_not_called()
+        self.assertEqual(
+            OrganizationOwner.objects.filter(organization=organization).exists(), False
+        )
+
+        valid_user = self._create_user(
+            username="valid-owner", email="valid@example.com"
+        )
+        valid_membership = self._create_org_user(
+            user=valid_user, organization=organization
+        )
+        owner = self._create_org_owner(
+            organization_user=valid_membership, organization=organization
+        )
+        with mock.patch.object(OrganizationOwner, "save", autospec=True) as save:
+            response = self.client.patch(path, data, content_type="application/json")
+        self.assertEqual(response.status_code, 400)
+        save.assert_not_called()
+        owner.refresh_from_db()
+        self.assertEqual(owner.organization_user_id, valid_membership.pk)
+
 
 class TestUsersApiTransaction(TestOrganizationMixin, TransactionTestCase):
     def setUp(self):
