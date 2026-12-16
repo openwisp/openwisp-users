@@ -96,7 +96,8 @@ The REST API enforces restrictions on :ref:`disabled organizations
 <users_disabled_organization>`.
 
 Attempts to update objects belonging to disabled organizations return HTTP
-400 or 403, depending on the endpoint, with an error message.
+400 or 403 if the user can access the object, or HTTP 404 if the object is
+no longer accessible to the user.
 
 To re-enable an organization, a superuser must first set ``is_active`` to
 ``true`` in a separate request before updating its other fields or

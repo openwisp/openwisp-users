@@ -1632,3 +1632,42 @@ class TestOrganizationSignalsTransaction(TestOrganizationMixin, TransactionTestC
         self.assertEqual(lock.call_args.args[0].model, Organization)
         org.refresh_from_db()
         self.assertEqual(org.is_active, False)
+
+    def test_organization_save_with_positional_arguments(self):
+        org = self._create_org(name="positional-save")
+        org.is_active = False
+        org.name = "renamed-positional-save"
+        with catch_signal(organization_disabled) as disabled_handler:
+            org.save(False, False, "default", {"name"})
+            disabled_handler.assert_not_called()
+            org.refresh_from_db()
+            self.assertEqual(org.is_active, True)
+            self.assertEqual(org.name, "renamed-positional-save")
+            org.is_active = False
+            org.save(False, False, "default", {"is_active"})
+            disabled_handler.assert_called_once_with(
+                signal=organization_disabled, sender=Organization, instance=org
+            )
+        org.refresh_from_db()
+        self.assertEqual(org.is_active, False)
+
+    def test_organization_save_with_update_fields_iterator(self):
+        org = self._create_org(name="iterator-save")
+        org.is_active = False
+        org.description = "updated"
+        with catch_signal(organization_disabled) as disabled_handler:
+            org.save(update_fields=iter(["is_active", "description"]))
+            disabled_handler.assert_called_once_with(
+                signal=organization_disabled, sender=Organization, instance=org
+            )
+        org.refresh_from_db()
+        self.assertEqual(org.is_active, False)
+        self.assertEqual(org.description, "updated")
+        org.is_active = True
+        with catch_signal(organization_enabled) as enabled_handler:
+            org.save(update_fields=["is_active"])
+            enabled_handler.assert_called_once_with(
+                signal=organization_enabled, sender=Organization, instance=org
+            )
+        org.refresh_from_db()
+        self.assertEqual(org.is_active, True)

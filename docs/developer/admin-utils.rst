@@ -105,7 +105,10 @@ from disabled organizations:
     class BookAdmin(MultitenantAdminMixin, admin.ModelAdmin):
         actions = ("delete_books",)
 
-        @admin.action(description="Delete selected books")
+        @admin.action(
+            description="Delete selected books",
+            permissions=["delete"],
+        )
         @MultitenantAdminMixin.allow_disabled_organizations
         def delete_books(self, request, queryset):
             queryset.delete()

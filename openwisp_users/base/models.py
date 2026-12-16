@@ -490,6 +490,9 @@ class BaseOrganization(models.Model):
         snapshot of its transition, even if the status changes again before commit.
         """
         is_new = self._state.adding
+        # Checking a one-shot iterator must not remove fields before Django saves.
+        if update_fields is not None:
+            update_fields = frozenset(update_fields)
         # An omitted is_active is not written, even if the instance differs
         # from the database, so it must not trigger a status change signal.
         check_status = not is_new and (
