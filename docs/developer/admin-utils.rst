@@ -42,7 +42,8 @@ applies to objects that inherit their organization through
 - Superusers can view and delete these objects, but cannot change them.
 - Non-superusers cannot access these objects, regardless of their model
   permissions.
-- Form fields exclude disabled organizations and objects belonging to them.
+- Form fields exclude disabled organizations and objects belonging to
+  them.
 
 Inlines
 +++++++
@@ -55,8 +56,8 @@ permission to change the parent.
 Some parent objects, such as users, can be edited even when some of their
 inline objects belong to disabled organizations.
 
-Use ``MultitenantReadOnlyInlineFormSet`` to prevent changes to those inline
-objects while still allowing their deletion.
+Use ``MultitenantReadOnlyInlineFormSet`` to prevent changes to those
+inline objects while still allowing their deletion.
 
 For example, suppose a user has bookmark inlines. Each bookmark points to
 a book, and each book belongs to an organization. Configure the formset to
@@ -112,15 +113,15 @@ from disabled organizations:
 Disabling Write Protection
 ++++++++++++++++++++++++++
 
-For cleanup operations, set
-``disabled_organization_write_protection = False`` on the ``ModelAdmin``
-or inline to disable write protection. The default is ``True``.
+For cleanup operations, set ``disabled_organization_write_protection =
+False`` on the ``ModelAdmin`` or inline to disable write protection. The
+default is ``True``.
 
 .. warning::
 
     Disabling this protection allows all writes otherwise blocked by it.
-    You must ensure that forms, inlines and actions allow only the intended
-    cleanup operations.
+    You must ensure that forms, inlines and actions allow only the
+    intended cleanup operations.
 
 .. code-block:: python
 
@@ -136,8 +137,8 @@ Disabling write protection allows an existing object to be saved without
 changing its disabled organization.
 
 However, it does not make fields protected by
-``MultitenantReadOnlyInlineFormSet`` editable or grant permission to change
-the parent object.
+``MultitenantReadOnlyInlineFormSet`` editable or grant permission to
+change the parent object.
 
 Resolving the Organization of an Object
 +++++++++++++++++++++++++++++++++++++++
@@ -161,8 +162,9 @@ For a relationship that cannot use ``multitenant_parent``, override
         def get_object_organization(self, obj):
             return obj.resolve_organization()
 
-Overriding ``get_object_organization()`` only determines which organization
-is checked for write protection. It does not enforce multi-tenancy.
+Overriding ``get_object_organization()`` only determines which
+organization is checked for write protection. It does not enforce
+multi-tenancy.
 
 You must also filter the admin queryset and form fields according to the
 user's organization access. Exclude disabled organizations and their

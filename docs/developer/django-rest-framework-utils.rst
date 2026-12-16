@@ -137,19 +137,20 @@ Standard users will not be able to view or list shared objects.
 **Full python path**:
 ``openwisp_users.api.permissions.DisabledOrgReadOnly``.
 
-This object-level permission class prevents updates (``PUT`` and ``PATCH``)
-to objects belonging to a :ref:`disabled organization
+This object-level permission class prevents updates (``PUT`` and
+``PATCH``) to objects belonging to a :ref:`disabled organization
 <users_disabled_organization>`.
 
-Requests using ``GET``, ``HEAD``, ``OPTIONS`` and ``DELETE`` remain allowed,
-provided the user has the required permissions.
+Requests using ``GET``, ``HEAD``, ``OPTIONS`` and ``DELETE`` remain
+allowed, provided the user has the required permissions.
 
 ``DisabledOrgReadOnly`` is included in ``ProtectedAPIMixin``'s default
 ``permission_classes``.
 
 By default, this permission class checks the object's ``organization``
 field. If the organization is defined on a related object, configure the
-:ref:`organization_field <users_organization_field>` attribute on the view.
+:ref:`organization_field <users_organization_field>` attribute on the
+view.
 
 Updates are denied if the configured field path is invalid. Views whose
 objects do not belong to an organization must explicitly opt out of this
@@ -180,9 +181,9 @@ deactivation. Deleting objects does not require this option.
 .. warning::
 
     Enable this option only on views dedicated to cleanup operations.
-    Continue to use ``ProtectedAPIMixin``, restrict the queryset to objects
-    the user can access, and use ``get_object()`` to enforce object-level
-    permissions.
+    Continue to use ``ProtectedAPIMixin``, restrict the queryset to
+    objects the user can access, and use ``get_object()`` to enforce
+    object-level permissions.
 
     Do not use ``DisabledOrgReadOnly`` as the only permission class.
 
@@ -327,8 +328,8 @@ users, including superusers. Attempts to create objects for disabled
 organizations or move existing objects to them return a validation error.
 
 When ``allow_disabled_organization_writes = True`` is set on the view, an
-existing object can retain its disabled organization during an update.
-It still cannot be moved to another disabled organization.
+existing object can retain its disabled organization during an update. It
+still cannot be moved to another disabled organization.
 
 Usage example:
 

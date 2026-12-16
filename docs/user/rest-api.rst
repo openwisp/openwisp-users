@@ -95,8 +95,8 @@ Disabled Organizations
 The REST API enforces restrictions on :ref:`disabled organizations
 <users_disabled_organization>`.
 
-Attempts to update objects belonging to disabled organizations return
-HTTP 400 or 403, depending on the endpoint, with an error message.
+Attempts to update objects belonging to disabled organizations return HTTP
+400 or 403, depending on the endpoint, with an error message.
 
 To re-enable an organization, a superuser must first set ``is_active`` to
 ``true`` in a separate request before updating its other fields or
@@ -377,8 +377,8 @@ Change User Detail
 
 .. note::
 
-    Use the ``is_admin`` field in ``organization_users`` to manage existing
-    organization memberships:
+    Use the ``is_admin`` field in ``organization_users`` to manage
+    existing organization memberships:
 
     - Omit ``is_admin`` to keep the membership unchanged.
     - Set ``is_admin`` to a different value to change the user's role.
@@ -393,8 +393,8 @@ Patch User Detail
 
 .. note::
 
-    Organization memberships follow the same rules as in
-    :ref:`Change User Detail <users_edit_organization_memberships>`.
+    Organization memberships follow the same rules as in :ref:`Change User
+    Detail <users_edit_organization_memberships>`.
 
 Delete User
 ~~~~~~~~~~~
