@@ -115,15 +115,25 @@ class TestUsersAdmin(TestOrganizationMixin, TestCase):
         self._create_org_user(user=target, organization=hidden)
         book = Book.objects.create(name="Private", author="Author", organization=hidden)
         bookmark = Bookmark.objects.create(user=target, book=book)
-        hidden.is_active = False
-        hidden.save()
+        managed_book = Book.objects.create(
+            name="Managed", author="Author", organization=managed
+        )
+        managed_bookmark = Bookmark.objects.create(user=target, book=managed_book)
         request = RequestFactory().get("/")
         request.user = manager
         inline = BookmarkInline(User, admin.site)
-        formset = inline.get_formset(request, target)(
-            instance=target, queryset=inline.get_queryset(request), prefix="bookmarks"
-        )
-        self.assertNotIn(bookmark.pk, [form.instance.pk for form in formset.forms])
+        for is_active in (True, False):
+            with self.subTest(hidden_is_active=is_active):
+                hidden.is_active = is_active
+                hidden.save()
+                formset = inline.get_formset(request, target)(
+                    instance=target,
+                    queryset=inline.get_queryset(request),
+                    prefix="bookmarks",
+                )
+                ids = [form.instance.pk for form in formset.forms]
+                self.assertNotIn(bookmark.pk, ids)
+                self.assertIn(managed_bookmark.pk, ids)
 
 
 class TestTemplateAdmin(TestOrganizationMixin, TestCase):
