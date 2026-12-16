@@ -535,6 +535,28 @@ class TestFilterClasses(AssertNumQueriesSubTestMixin, TestMultitenancyMixin, Tes
                 self.assertEqual(serializer.errors["organization"][0].code, "required")
                 self.assertFalse(Shelf.objects.filter(name="unexpected").exists())
 
+    def test_superuser_cannot_create_nested_shelf_in_disabled_organization(self):
+        org = self._get_org("org_a")
+        disabled_org = self._create_org(name="disabled-org", is_active=False)
+        token = self._obtain_auth_token(self._get_admin())
+        response = self.client.post(
+            reverse("test_book_nested_shelf"),
+            {
+                "shelf": {
+                    "name": "disabled-shelf",
+                    "organization": disabled_org.pk,
+                },
+                "name": "disabled-book",
+                "author": "test-author",
+                "organization": org.pk,
+            },
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {token}",
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(Shelf.objects.filter(name="disabled-shelf").exists(), False)
+        self.assertEqual(Book.objects.filter(name="disabled-book").exists(), False)
+
 
 class TestSerializerOrganizationField(SimpleTestCase):
     def test_organization_default(self):
