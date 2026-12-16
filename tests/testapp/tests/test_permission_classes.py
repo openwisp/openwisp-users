@@ -1006,3 +1006,63 @@ class TestPermissionClasses(TestMultitenancyMixin, TestCase):
         request.user = User(is_superuser=True)
         serializer = BioSerializer(context={"request": request})
         self.assertIn("user", serializer.fields)
+
+    def test_dynamic_related_fields_respect_organization_scope(self):
+        class DynamicTagField(serializers.PrimaryKeyRelatedField):
+            def get_queryset(self):
+                return Tag.objects.all()
+
+        managed = self._create_org(name="dynamic-managed")
+        other = self._create_org(name="dynamic-other")
+        disabled = self._create_org(name="dynamic-disabled", is_active=False)
+        manager = self._create_administrator(organizations=[managed])
+        admin = self._get_admin()
+        managed_tag = Tag.objects.create(name="managed", organization=managed)
+        other_tag = Tag.objects.create(name="other", organization=other)
+        disabled_tag = Tag.objects.create(name="disabled", organization=disabled)
+        shared_tag = Tag.objects.create(name="shared", organization=None)
+        for many in (False, True):
+
+            class ShelfSerializer(
+                FilterSerializerByOrgManaged, serializers.ModelSerializer
+            ):
+                tags = DynamicTagField(many=many)
+
+                class Meta:
+                    model = Shelf
+                    fields = ("name", "organization", "tags")
+
+            for user, tag, allowed in (
+                (manager, managed_tag, True),
+                (manager, other_tag, False),
+                (manager, disabled_tag, False),
+                (manager, shared_tag, False),
+                (admin, managed_tag, True),
+                (admin, other_tag, True),
+                (admin, disabled_tag, False),
+                (admin, shared_tag, True),
+            ):
+                with self.subTest(many=many, user=user, tag=tag):
+                    request = APIRequestFactory().post("/")
+                    request.user = user
+                    serializer = ShelfSerializer(
+                        data={
+                            "name": "shelf",
+                            "organization": str(managed.pk),
+                            "tags": [tag.pk] if many else tag.pk,
+                        },
+                        context={"request": request},
+                    )
+                    self.assertEqual(serializer.is_valid(), allowed, serializer.errors)
+            ShelfSerializer.include_shared = True
+            request = APIRequestFactory().post("/")
+            request.user = manager
+            serializer = ShelfSerializer(
+                data={
+                    "name": "shelf",
+                    "organization": str(managed.pk),
+                    "tags": [shared_tag.pk] if many else shared_tag.pk,
+                },
+                context={"request": request},
+            )
+            self.assertTrue(serializer.is_valid(), serializer.errors)

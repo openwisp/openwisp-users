@@ -296,10 +296,41 @@ class FilterSerializerByOrganization(OrgLookup):
 
     def _filter_related_field(self, field, organization_filter):
         # DRF stores a many-valued relation queryset on its child field.
-        field = getattr(field, "child_relation", field)
+        relation = field
+        field = getattr(relation, "child_relation", relation)
         queryset = getattr(field, "queryset", None)
-        # Read-only and non-relational fields do not expose a queryset.
         if queryset is None:
+            if not field.read_only and callable(getattr(field, "get_queryset", None)):
+                # Dynamic fields can ignore queryset, so check the resolved object.
+                def validate_related_object(obj):
+                    if not self._organization_relation_is_valid(obj.__class__):
+                        if organization_filter is None:
+                            return
+                        raise SerializerValidationError(_("Object is not available."))
+                    organization = obj
+                    for part in self.org_field.split("__"):
+                        organization = getattr(organization, part, None)
+                        if organization is None:
+                            break
+                    if organization is None:
+                        if organization_filter is None or self.include_shared:
+                            return
+                    elif organization.is_active and (
+                        organization_filter is None
+                        or str(organization.pk) in organization_filter
+                    ):
+                        return
+                    raise SerializerValidationError(_("Object is not available."))
+
+                if relation is field:
+                    field.validators.append(validate_related_object)
+                else:
+                    # DRF resolves each child directly, bypassing its validators.
+                    def validate_related_objects(objects):
+                        for obj in objects:
+                            validate_related_object(obj)
+
+                    relation.validators.append(validate_related_objects)
             return
         # Some related models, such as User, have no organization field.
         # Leave their querysets unchanged for superusers and anonymous users.
