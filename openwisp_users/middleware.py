@@ -16,6 +16,7 @@ from .auth import (
     is_password_based_login,
     password_expired_response_payload,
 )
+from .revisions import track_deletion_actor
 
 
 class PasswordExpirationMiddleware:
@@ -58,7 +59,8 @@ class PasswordExpirationMiddleware:
             blocked = self._blocked_response(request)
             if blocked is not None:
                 return blocked
-        response = self.get_response(request)
+        with track_deletion_actor(request.user):
+            response = self.get_response(request)
         if (
             not session_authenticated_before
             and AUTH_SESSION_KEY in request.session

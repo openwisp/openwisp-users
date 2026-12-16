@@ -6,6 +6,7 @@ from django.contrib import auth
 from django.contrib.auth import get_user_model
 from django.contrib.auth.hashers import make_password
 from django.contrib.auth.models import Permission
+from django.contrib.contenttypes.models import ContentType
 from django.core import mail
 from django.test import TestCase, override_settings
 from django.urls import reverse
@@ -22,6 +23,7 @@ Organization = load_model("openwisp_users", "Organization")
 User = get_user_model()
 Group = load_model("openwisp_users", "Group")
 OrganizationUser = load_model("openwisp_users", "OrganizationUser")
+OrganizationOwner = load_model("openwisp_users", "OrganizationOwner")
 
 
 class TestUsersApi(
@@ -34,6 +36,10 @@ class TestUsersApi(
             username="administrator", password="admin", email="test@test.org"
         )
         self.client.force_login(user)
+        # Keep deletion-audit ContentType lookup deterministic across parallel workers
+        ContentType.objects.get_for_models(
+            OrganizationOwner, OrganizationUser, EmailAddress
+        )
 
     def test_organization_user_is_admin_label(self):
         serializer = OrganizationUserSerializer()
@@ -137,7 +143,8 @@ class TestUsersApi(
         self._create_org_owner(organization_user=org1_user1, organization=org1)
         path = reverse("users:organization_detail", args=(org1.pk,))
         data = {"owner": {"organization_user": ""}}
-        with self.assertNumQueries(12):
+        # DeletionRecord + DeletionOrganization + repr lookups add 4 queries
+        with self.assertNumQueries(16):
             r = self.client.patch(path, data, content_type="application/json")
         self.assertEqual(r.status_code, 200)
         self.assertEqual(r.data["owner"], None)
@@ -181,7 +188,8 @@ class TestUsersApi(
         self.assertEqual(org1.owner.organization_user.id, org1_user1.id)
         path = reverse("users:organization_detail", args=(org1.pk,))
         data = {"owner": {"organization_user": org1_user2.id}}
-        with self.assertNumQueries(27):
+        # DeletionRecord + DeletionOrganization + repr lookups add 4 queries
+        with self.assertNumQueries(31):
             r = self.client.patch(path, data, content_type="application/json")
         org1.refresh_from_db()
         self.assertEqual(org1.owner.organization_user.id, org1_user2.id)
@@ -779,7 +787,8 @@ class TestUsersApi(
         self.assertEqual(EmailAddress.objects.filter(user=user1).count(), 1)
         email_id = EmailAddress.objects.get(user=user1).id
         path = reverse("users:email_update", args=(user1.pk, email_id))
-        with self.assertNumQueries(6):
+        # Email ownership lookup + DeletionRecord insert add 2 queries
+        with self.assertNumQueries(8):
             response = self.client.delete(path)
         self.assertEqual(response.status_code, 204)
         self.assertEqual(EmailAddress.objects.filter(user=user1).count(), 0)
@@ -998,7 +1007,8 @@ class TestUsersApi(
         self._create_org_user(user=user1, organization=org1)
         path = reverse("users:user_detail", args=(user1.pk,))
         data = {"organization_users": [{"is_admin": False, "organization": org1.pk}]}
-        with self.assertNumQueries(17):
+        # DeletionRecord + DeletionOrganization inserts add 2 queries
+        with self.assertNumQueries(19):
             r = self.client.patch(path, data, content_type="application/json")
         self.assertEqual(r.status_code, 200)
         self.assertEqual(r.data["organization_users"], [])

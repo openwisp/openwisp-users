@@ -1,0 +1,23 @@
+{% extends "reversion/recover_form.html" %}
+{% load i18n %}
+
+{% block form_top %}
+    {{ block.super }}
+    {% if deletion_info %}
+        <p>
+            <strong>{% trans "Saved by" %}:</strong> {{ deletion_info.saved_by }} |
+            <strong>{% trans "Deleted by" %}:</strong> {{ deletion_info.deleted_by }} |
+            <strong>{% trans "Deleted at" %}:</strong> {{ deletion_info.deleted_at|default:"—" }}
+        </p>
+        {% if deletion_info.deletion_history|length > 1 %}
+            <details>
+                <summary>{% trans "Deletion history" %} ({{ deletion_info.deletion_history|length }})</summary>
+                <ul>
+                    {% for event in deletion_info.deletion_history %}
+                        <li>{{ event.deleted_at }} — {{ event.deleted_by }}</li>
+                    {% endfor %}
+                </ul>
+            </details>
+        {% endif %}
+    {% endif %}
+{% endblock %}

@@ -67,7 +67,13 @@ class Group(DetailsModel, BaseGroup, AbstractGroup):
     pass
 
 
-from openwisp_users.base.models import ApiKey  # noqa
+from openwisp_users.base.models import (  # noqa
+    ApiKey,
+    DeletionOrganization,
+    DeletionRecord,
+    VersionOrganization,
+    VersionOwnership,
+)
 
 #########################################
 # You do not need to copy the following in

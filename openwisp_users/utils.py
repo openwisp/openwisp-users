@@ -2,6 +2,7 @@ import random
 from time import sleep
 
 from django.conf import settings
+from django.core.exceptions import PermissionDenied
 
 if "reversion" in settings.INSTALLED_APPS:  # pragma: no cover
     from reversion.admin import VersionAdmin as BaseModelAdmin
@@ -11,6 +12,91 @@ else:
 
 class BaseAdmin(BaseModelAdmin):
     history_latest_first = True
+    if "reversion" in settings.INSTALLED_APPS:  # pragma: no cover
+        recover_list_template = "openwisp_users/reversion/recover_list.html"
+        recover_form_template = "openwisp_users/reversion/recover_form.html"
+
+    def _is_multitenant(self):
+        from .multitenancy import MultitenantAdminMixin
+
+        return isinstance(self, MultitenantAdminMixin)
+
+    def _wrap_actor(self, request, func, *args, **kwargs):
+        from .revisions import track_deletion_actor
+
+        with track_deletion_actor(request.user):
+            return func(*args, **kwargs)
+
+    def add_view(self, request, form_url="", extra_context=None):
+        return self._wrap_actor(
+            request, super().add_view, request, form_url, extra_context
+        )
+
+    def change_view(self, request, object_id, form_url="", extra_context=None):
+        return self._wrap_actor(
+            request, super().change_view, request, object_id, form_url, extra_context
+        )
+
+    def changelist_view(self, request, extra_context=None):
+        return self._wrap_actor(
+            request, super().changelist_view, request, extra_context
+        )
+
+    def delete_view(self, request, object_id, extra_context=None):
+        return self._wrap_actor(
+            request, super().delete_view, request, object_id, extra_context
+        )
+
+    def recoverlist_view(self, request, extra_context=None):
+        if self._is_multitenant():
+            return super().recoverlist_view(request, extra_context)
+        if not request.user.is_superuser:
+            raise PermissionDenied
+        if "reversion" in settings.INSTALLED_APPS:
+            from .revisions import render_recoverlist_view
+
+            return render_recoverlist_view(
+                self, request, extra_context=extra_context, filter_for_user=False
+            )
+        return super().recoverlist_view(request, extra_context)
+
+    def recover_view(self, request, version_id, extra_context=None):
+        if self._is_multitenant():
+            return self._wrap_actor(
+                request, super().recover_view, request, version_id, extra_context
+            )
+        if not request.user.is_superuser:
+            raise PermissionDenied
+        if "reversion" in settings.INSTALLED_APPS:
+            from .revisions import prepare_recover_context
+
+            extra_context = prepare_recover_context(
+                self,
+                request,
+                version_id,
+                extra_context=extra_context,
+                enforce_ownership=False,
+            )
+        return self._wrap_actor(
+            request, super().recover_view, request, version_id, extra_context
+        )
+
+    def revision_view(self, request, object_id, version_id, extra_context=None):
+        if not request.user.is_superuser and not self._is_multitenant():
+            raise PermissionDenied
+        return self._wrap_actor(
+            request,
+            super().revision_view,
+            request,
+            object_id,
+            version_id,
+            extra_context,
+        )
+
+    def history_view(self, request, object_id, extra_context=None):
+        if not request.user.is_superuser and not self._is_multitenant():
+            raise PermissionDenied
+        return super().history_view(request, object_id, extra_context)
 
 
 def user_not_allowed_to_change_owner(user, obj):

@@ -5,6 +5,7 @@ from rest_framework.permissions import (
 )
 from swapper import load_model
 
+from ..revisions import set_request_deletion_actor
 from ..utils import user_not_allowed_to_change_owner
 
 Organization = load_model("openwisp_users", "Organization")
@@ -41,7 +42,10 @@ class BaseOrganizationPermission(ObjectOrganizationMixin, BasePermission):
         return self.validate_membership(request.user, organization)
 
     def has_permission(self, request, view):
-        return request.user and request.user.is_authenticated
+        authenticated = bool(request.user and request.user.is_authenticated)
+        if authenticated:
+            set_request_deletion_actor(request.user)
+        return authenticated
 
     def validate_membership(self, user, org):
         raise NotImplementedError(
@@ -138,6 +142,8 @@ class DjangoModelPermissions(ObjectOrganizationMixin, BaseDjangoModelPermissions
         user = request.user
         if not user or (not user.is_authenticated and self.authenticated_users_only):
             return False
+        if user.is_authenticated:
+            set_request_deletion_actor(user)
 
         queryset = self._queryset(view)
         perms = self.get_required_permissions(request.method, queryset.model)

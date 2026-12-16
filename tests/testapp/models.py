@@ -70,3 +70,11 @@ class Library(models.Model):
 
     def __str__(self):
         return self.name
+
+
+class Chapter(TimeStampedEditableModel):
+    name = models.CharField(_("name"), max_length=64)
+    book = models.ForeignKey("testapp.Book", on_delete=models.CASCADE)
+
+    def __str__(self):
+        return self.name

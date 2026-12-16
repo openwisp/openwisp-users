@@ -9,9 +9,17 @@ from sesame import settings as sesame_settings
 from sesame.utils import get_token as get_one_time_auth_token_for_user  # noqa
 from sesame.utils import get_user as get_user_from_one_time_auth_token
 
+from ..revisions import set_request_deletion_actor
+
 
 class BearerAuthentication(TokenAuthentication):
     keyword = "Bearer"
+
+    def authenticate(self, request):
+        result = super().authenticate(request)
+        if result is not None:
+            set_request_deletion_actor(result[0])
+        return result
 
 
 class SesameAuthentication(BaseAuthentication):
@@ -44,4 +52,5 @@ class SesameAuthentication(BaseAuthentication):
         user = get_user_from_one_time_auth_token(key)
         if user is None:
             raise exceptions.AuthenticationFailed(_("Invalid or expired token."))
+        set_request_deletion_actor(user)
         return (user, key)

@@ -114,6 +114,12 @@ Administrator
 This permission group is designed for users who need to manage most
 aspects of an organization without having superuser access.
 
+When revision history is turned on, organization admins who has the model
+permisions can check object history, undo changes and recover deleted
+records inside there own organizations. They can also see who saved and
+deleted each version. Edits touching shared records, other organizations
+or higher permissions is still limited to superusers.
+
 Operator
 ~~~~~~~~
 

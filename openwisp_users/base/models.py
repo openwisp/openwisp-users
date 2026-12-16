@@ -572,3 +572,84 @@ class ApiKey(Token):
         verbose_name = _("API key")
         verbose_name_plural = _("API keys")
         proxy = True
+
+
+class VersionOwnership(models.Model):
+    SCOPE_ORGANIZATION = "organization"
+    SCOPE_SHARED = "shared"
+    SCOPE_UNKNOWN = "unknown"
+    SCOPE_CHOICES = (
+        (SCOPE_ORGANIZATION, _("Organization")),
+        (SCOPE_SHARED, _("Shared")),
+        (SCOPE_UNKNOWN, _("Unknown")),
+    )
+
+    version_id = models.PositiveBigIntegerField(unique=True)
+    content_type = models.ForeignKey(
+        "contenttypes.ContentType", on_delete=models.CASCADE
+    )
+    object_id = models.CharField(max_length=191, db_index=True)
+    scope = models.CharField(
+        max_length=16, choices=SCOPE_CHOICES, default=SCOPE_UNKNOWN, db_index=True
+    )
+    created = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        app_label = settings.AUTH_USER_MODEL.split(".")[0]
+        indexes = [
+            models.Index(fields=["content_type", "object_id"]),
+            models.Index(fields=["scope", "content_type"]),
+        ]
+
+
+class VersionOrganization(models.Model):
+    version_ownership = models.ForeignKey(
+        VersionOwnership, on_delete=models.CASCADE, related_name="organizations"
+    )
+    organization_id = models.CharField(max_length=64, db_index=True)
+
+    class Meta:
+        app_label = settings.AUTH_USER_MODEL.split(".")[0]
+        unique_together = ("version_ownership", "organization_id")
+
+
+class DeletionRecord(models.Model):
+    content_type = models.ForeignKey(
+        "contenttypes.ContentType", on_delete=models.CASCADE
+    )
+    object_id = models.CharField(max_length=191, db_index=True)
+    object_repr = models.TextField(blank=True)
+    scope = models.CharField(
+        max_length=16,
+        choices=VersionOwnership.SCOPE_CHOICES,
+        default=VersionOwnership.SCOPE_UNKNOWN,
+        db_index=True,
+    )
+    deleted_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+    )
+    deleted_by_repr = models.TextField(blank=True)
+    actor_known = models.BooleanField(default=False)
+    deleted_at = models.DateTimeField(default=timezone.now, db_index=True)
+
+    class Meta:
+        app_label = settings.AUTH_USER_MODEL.split(".")[0]
+        ordering = ("-deleted_at", "-pk")
+        indexes = [
+            models.Index(fields=["content_type", "object_id", "-deleted_at"]),
+        ]
+
+
+class DeletionOrganization(models.Model):
+    deletion_record = models.ForeignKey(
+        DeletionRecord, on_delete=models.CASCADE, related_name="organizations"
+    )
+    organization_id = models.CharField(max_length=64, db_index=True)
+
+    class Meta:
+        app_label = settings.AUTH_USER_MODEL.split(".")[0]
+        unique_together = ("deletion_record", "organization_id")

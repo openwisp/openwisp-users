@@ -155,10 +155,12 @@ You can add fields in a similar way in your ``models.py`` file.
 
 .. important::
 
-    Custom users apps must also expose the ``ApiKey`` proxy model, as
-    shown in the sample app, by importing it from
-    ``openwisp_users.base.models``. Create and ship the corresponding
-    ``apikey`` migration too.
+    Custom users apps also needs to expose ``ApiKey`` and the revision
+    models (``VersionOwnership``, ``VersionOrganization``,
+    ``DeletionRecord`` and ``DeletionOrganization``) from
+    ``openwisp_users.base.models``, like in `sample app models
+    <https://github.com/openwisp/openwisp-users/blob/master/tests/openwisp2/sample_users/models.py>`_.
+    Remember to generate and inlcude their migrations too.
 
 For doubts regarding how to use, extend, or develop models please refer to
 the `"Models" section in the django documentation

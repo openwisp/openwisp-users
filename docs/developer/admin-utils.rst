@@ -31,6 +31,12 @@ This class has two important attributes:
   <https://github.com/openwisp/openwisp-firmware-upgrader/search?q=multitenant_parent>`_
   for a real-world example.
 
+If ``django-reversion`` is installed, this mixin also allows to check
+history, preview versions and recover deleted items for the organizations
+the user manage. It also show who saved and deleted each version. Anything
+touching other organizations, shared items or extra permisions is still
+only for superusers.
+
 ``MultitenantOrgFilter``
 ------------------------
 

@@ -11,6 +11,7 @@ from rest_framework.exceptions import ValidationError as SerializerValidationErr
 from rest_framework.fields import empty
 from rest_framework.permissions import IsAuthenticated
 
+from ..revisions import set_request_deletion_actor, track_deletion_actor
 from .authentication import BearerAuthentication
 from .permissions import DjangoModelPermissions, IsOrganizationManager
 
@@ -365,3 +366,11 @@ class ProtectedAPIMixin(object):
         IsOrganizationManager,
         DjangoModelPermissions,
     )
+
+    def dispatch(self, request, *args, **kwargs):
+        with track_deletion_actor(getattr(request, "user", None)):
+            return super().dispatch(request, *args, **kwargs)
+
+    def initial(self, request, *args, **kwargs):
+        super().initial(request, *args, **kwargs)
+        set_request_deletion_actor(request.user)

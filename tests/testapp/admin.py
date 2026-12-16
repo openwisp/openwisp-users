@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.contrib import admin
 from django.utils.translation import gettext_lazy as _
 
@@ -7,10 +8,15 @@ from openwisp_users.multitenancy import (
     MultitenantRelatedOrgFilter,
 )
 
-from .models import Book, Library, Shelf, Tag, Template
+from .models import Book, Chapter, Library, Shelf, Tag, Template
+
+if "reversion" in settings.INSTALLED_APPS:
+    from reversion.admin import VersionAdmin as BaseModelAdmin
+else:
+    BaseModelAdmin = admin.ModelAdmin
 
 
-class BaseAdmin(MultitenantAdminMixin, admin.ModelAdmin):
+class BaseAdmin(MultitenantAdminMixin, BaseModelAdmin):
     pass
 
 
@@ -68,8 +74,15 @@ class TagAdmin(BaseAdmin):
     pass
 
 
+class ChapterAdmin(BaseModelAdmin, MultitenantAdminMixin):
+    list_display = ["name", "book"]
+    fields = ["name", "book", "created", "modified"]
+    multitenant_parent = "book"
+
+
 admin.site.register(Shelf, ShelfAdmin)
 admin.site.register(Book, BookAdmin)
+admin.site.register(Chapter, ChapterAdmin)
 admin.site.register(Template, TemplateAdmin)
 admin.site.register(Library)
 admin.site.register(Tag, TagAdmin)

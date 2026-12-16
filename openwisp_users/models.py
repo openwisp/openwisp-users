@@ -51,4 +51,10 @@ class Group(BaseGroup, AbstractGroup):
         swapper.swappable_setting("openwisp_users", "Group")
 
 
-from .base.models import ApiKey  # noqa
+from .base.models import (  # noqa
+    ApiKey,
+    DeletionOrganization,
+    DeletionRecord,
+    VersionOrganization,
+    VersionOwnership,
+)

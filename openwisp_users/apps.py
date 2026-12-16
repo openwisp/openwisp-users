@@ -6,8 +6,9 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.signals import user_logged_in
 from django.core.exceptions import ValidationError
+from django.core.signals import request_finished
 from django.db import IntegrityError, transaction
-from django.db.models.signals import post_delete, post_save, pre_save
+from django.db.models.signals import post_delete, post_save, pre_delete, pre_save
 from django.utils.translation import gettext_lazy as _
 from swapper import get_model_name, load_model
 
@@ -146,6 +147,35 @@ class OpenwispUsersConfig(AppConfig):
             dispatch_uid="make_first_org_user_org_owner",
         )
         self.connect_password_based_login_signals()
+        self.connect_revision_and_deletion_signals()
+
+    def connect_revision_and_deletion_signals(self):
+        from .revisions import (
+            clear_deletion_actor,
+            persist_deletion_record,
+            prepare_deletion_record,
+            record_revision_ownership,
+        )
+
+        pre_delete.connect(
+            prepare_deletion_record,
+            dispatch_uid="openwisp_users_prepare_deletion_record",
+        )
+        post_delete.connect(
+            persist_deletion_record,
+            dispatch_uid="openwisp_users_persist_deletion_record",
+        )
+        request_finished.connect(
+            clear_deletion_actor,
+            dispatch_uid="openwisp_users_clear_deletion_actor",
+        )
+        if "reversion" in settings.INSTALLED_APPS:
+            from reversion.signals import post_revision_commit
+
+            post_revision_commit.connect(
+                record_revision_ownership,
+                dispatch_uid="openwisp_users_record_revision_ownership",
+            )
 
     def connect_password_based_login_signals(self):
         """

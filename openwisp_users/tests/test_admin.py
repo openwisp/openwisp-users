@@ -2586,8 +2586,8 @@ class TestUsersAdmin(
             )
             self.assertContains(r, msg)
             post_data.update({"post": "yes"})
-            # django-reversion adds ~4 queries
-            with self.assertNumQueries(21):
+            # django-reversion + deletion audit record add ~7 queries
+            with self.assertNumQueries(24):
                 r = self.client.post(url, post_data, follow=True)
             qs = OrganizationUser.objects.filter(pk__in=[org_user.pk, org_user2.pk])
             self.assertEqual(r.status_code, 200)

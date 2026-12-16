@@ -33,6 +33,7 @@ from openwisp_users.tests.test_middlewares import (
     TestPasswordExpirationMiddleware as BaseTestPasswordExpirationMiddleware,
 )
 from openwisp_users.tests.test_models import TestUsers as BaseTestUsers
+from openwisp_users.tests.test_revisions import TestRevisions as BaseTestRevisions
 
 additional_fields = [
     ("social_security_number", "123-45-6789"),
@@ -162,6 +163,10 @@ class TestPasswordChangeAPI(BaseTestPasswordChangeAPI):
     pass
 
 
+class TestRevisions(BaseTestRevisions):
+    app_label = "sample_users"
+
+
 del BaseTestUsersAdmin
 del BaseTestUserPasswordExpiration
 del BaseTestBasicUsersIntegration
@@ -176,3 +181,4 @@ del BaseTestAccountView
 del BaseTestPasswordExpirationMiddleware
 del BaseTestPasswordResetAPI
 del BaseTestPasswordChangeAPI
+del BaseTestRevisions
