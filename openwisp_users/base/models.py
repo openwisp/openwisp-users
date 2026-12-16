@@ -481,25 +481,30 @@ class BaseOrganization(models.Model):
     class Meta:
         abstract = True
 
-    def save(self, *args, **kwargs):
+    def save(
+        self, force_insert=False, force_update=False, using=None, update_fields=None
+    ):
         """Signal saved status changes after commit, so listeners see committed data.
 
         New organizations do not emit a status signal. Each signal receives a
         snapshot of its transition, even if the status changes again before commit.
         """
         is_new = self._state.adding
-        update_fields = kwargs.get("update_fields")
         # An omitted is_active is not written, even if the instance differs
         # from the database, so it must not trigger a status change signal.
         check_status = not is_new and (
             update_fields is None or "is_active" in update_fields
         )
+        save_kwargs = {
+            "force_insert": force_insert,
+            "force_update": force_update,
+            "using": using,
+            "update_fields": update_fields,
+        }
         if not check_status:
-            return super().save(*args, **kwargs)
-        using = kwargs.get("using") or router.db_for_write(
-            self.__class__, instance=self
-        )
-        kwargs["using"] = using
+            return super().save(**save_kwargs)
+        using = using or router.db_for_write(self.__class__, instance=self)
+        save_kwargs["using"] = using
         # Hold the row lock until the save commits so overlapping saves cannot
         # read the same old status and miss or duplicate transition signals.
         with transaction.atomic(using=using):
@@ -510,7 +515,7 @@ class BaseOrganization(models.Model):
                 .values_list("is_active", flat=True)
                 .first()
             )
-            super().save(*args, **kwargs)
+            super().save(**save_kwargs)
             if self.is_active != previous_is_active:
                 signal = (
                     organization_enabled if self.is_active else organization_disabled

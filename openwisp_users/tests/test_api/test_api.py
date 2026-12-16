@@ -134,7 +134,8 @@ class TestUsersApi(
         data = {
             "name": "test org change",
         }
-        with self.assertNumQueries(6):
+        # Organization saves include a savepoint and its release for status locking.
+        with self.assertNumQueries(8):
             r = self.client.patch(path, data, content_type="application/json")
         self.assertEqual(r.status_code, 200)
         self.assertEqual(r.data["name"], "test org change")
@@ -219,7 +220,7 @@ class TestUsersApi(
         org1_user1 = self._create_org_user(user=user1, organization=org1)
         path = reverse("users:organization_detail", args=(org1.pk,))
         data = {"owner": {"organization_user": org1_user1.pk}}
-        with self.assertNumQueries(18):
+        with self.assertNumQueries(20):
             r = self.client.patch(path, data, content_type="application/json")
         self.assertEqual(r.status_code, 200)
         self.assertEqual(r.data["owner"]["organization_user"], org1_user1.pk)
@@ -231,7 +232,7 @@ class TestUsersApi(
         self._create_org_owner(organization_user=org1_user1, organization=org1)
         path = reverse("users:organization_detail", args=(org1.pk,))
         data = {"owner": {"organization_user": ""}}
-        with self.assertNumQueries(12):
+        with self.assertNumQueries(14):
             r = self.client.patch(path, data, content_type="application/json")
         self.assertEqual(r.status_code, 200)
         self.assertEqual(r.data["owner"], None)
@@ -319,7 +320,7 @@ class TestUsersApi(
         self.assertEqual(org1.owner.organization_user.id, org1_user1.id)
         path = reverse("users:organization_detail", args=(org1.pk,))
         data = {"owner": {"organization_user": org1_user2.id}}
-        with self.assertNumQueries(27):
+        with self.assertNumQueries(29):
             r = self.client.patch(path, data, content_type="application/json")
         org1.refresh_from_db()
         self.assertEqual(org1.owner.organization_user.id, org1_user2.id)
@@ -1485,7 +1486,8 @@ class TestUsersApiTransaction(TestOrganizationMixin, TransactionTestCase):
             "email": "testorg@test.com",
             "url": "",
         }
-        with self.assertNumQueries(8):
+        # Without an outer transaction, status locking adds BEGIN and COMMIT.
+        with self.assertNumQueries(10):
             r = self.client.put(path, data, content_type="application/json")
         self.assertEqual(r.status_code, 200)
         self.assertEqual(r.data["name"], "test org change")
