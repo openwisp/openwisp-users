@@ -4,10 +4,11 @@ from django.contrib import admin
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.contrib.messages.storage.cookie import CookieStorage
-from django.db import connection
-from django.test import RequestFactory, TestCase
-from django.test.utils import CaptureQueriesContext
+from django.db import connection, models
+from django.test import RequestFactory, TestCase, TransactionTestCase
+from django.test.utils import CaptureQueriesContext, isolate_apps
 from django.urls import resolve, reverse
+from swapper import load_model
 
 from openwisp_users.admin import UserAdmin
 from openwisp_users.multitenancy import MultitenantAdminMixin
@@ -728,3 +729,43 @@ class TestMultitenancy(TestMultitenancyMixin, TestCase):
                     for obj in model_admin.get_queryset(request)
                 ]
         self.assertEqual(organizations, [org] * 3)
+
+
+class TestParentActionGuard(TestMultitenancyMixin, TransactionTestCase):
+    @isolate_apps("testapp")
+    def test_action_uses_parent_when_direct_organization_is_missing(self):
+        class Item(models.Model):
+            organization = models.ForeignKey(
+                load_model("openwisp_users", "Organization"),
+                null=True,
+                on_delete=models.CASCADE,
+            )
+            shelf = models.ForeignKey(Shelf, on_delete=models.CASCADE)
+
+            class Meta:
+                app_label = "testapp"
+
+        class ItemAdmin(MultitenantAdminMixin, admin.ModelAdmin):
+            multitenant_parent = "shelf"
+
+        with connection.schema_editor() as editor:
+            editor.create_model(Item)
+        try:
+            active = self._create_org(name="action-active")
+            disabled = self._create_org(name="action-disabled", is_active=False)
+            shelf = Shelf.objects.create(name="disabled", organization=disabled)
+            parent_only = Item.objects.create(organization=None, shelf=shelf)
+            direct = Item.objects.create(organization=active, shelf=shelf)
+            request = RequestFactory().post("/")
+            request.user = self._get_admin()
+            request._messages = CookieStorage(request)
+            model_admin = ItemAdmin(Item, admin.site)
+            action = mock.Mock()
+            guarded = model_admin._guard_action(action)
+            guarded(model_admin, request, Item.objects.filter(pk=parent_only.pk))
+            action.assert_not_called()
+            guarded(model_admin, request, Item.objects.filter(pk=direct.pk))
+            action.assert_called_once()
+        finally:
+            with connection.schema_editor() as editor:
+                editor.delete_model(Item)

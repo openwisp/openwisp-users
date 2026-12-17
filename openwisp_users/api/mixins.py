@@ -1,7 +1,7 @@
 from collections.abc import Mapping
 
 import swapper
-from django.core.exceptions import FieldDoesNotExist, ValidationError
+from django.core.exceptions import ValidationError
 from django.db.models import ForeignKey, ManyToManyField, Q
 from django.utils.translation import gettext_lazy as _
 from django_filters import rest_framework as filters
@@ -12,6 +12,8 @@ from rest_framework.exceptions import ValidationError as SerializerValidationErr
 from rest_framework.fields import empty
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.relations import PrimaryKeyRelatedField, RelatedField
+
+from openwisp_users.utils import organization_path_is_valid
 
 from .authentication import BearerAuthentication
 from .permissions import (
@@ -44,15 +46,7 @@ class OrgLookup:
         Invalid paths must reach the permission check instead of causing a
         ``select_related`` error before it can deny the write.
         """
-        for part in self.org_field.split("__"):
-            try:
-                field = model._meta.get_field(part)
-            except FieldDoesNotExist:
-                return False
-            if not (field.concrete and (field.many_to_one or field.one_to_one)):
-                return False
-            model = field.related_model
-        return model == Organization
+        return organization_path_is_valid(model, self.org_field)
 
 
 class SharedObjectsLookup:

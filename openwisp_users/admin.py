@@ -744,6 +744,7 @@ class OrganizationAdmin(
             and request.method == "POST"
             and obj.is_active
             and "is_active" not in self.get_readonly_fields(request, obj)
+            and "is_active" in self.get_form(request, obj).base_fields
             and not forms.CheckboxInput().value_from_datadict(
                 request.POST, request.FILES, "is_active"
             )

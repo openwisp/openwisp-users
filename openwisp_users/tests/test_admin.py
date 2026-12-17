@@ -3188,6 +3188,37 @@ class TestUsersAdmin(
         self.assertEqual(org.name, "Disabled org")
         self.assertEqual(org.is_active, True)
 
+    def test_active_org_inline_save_when_active_field_excluded(self):
+        org = self._create_org(name="active-inline-excluded")
+        first = self._create_user(username="first-inline", email="first@example.com")
+        second = self._create_user(username="second-inline", email="second@example.com")
+        first_member = self._create_org_user(organization=org, user=first)
+        second_member = self._create_org_user(organization=org, user=second)
+        owner = self._create_org_owner(organization=org, organization_user=first_member)
+        user = self._get_admin()
+        self.client.force_login(user)
+        model_admin = django_admin.site._registry[Organization]
+        params = {
+            "name": org.name,
+            "slug": org.slug,
+            "owner-TOTAL_FORMS": "1",
+            "owner-INITIAL_FORMS": "1",
+            "owner-0-id": str(owner.pk),
+            "owner-0-organization": str(org.pk),
+            "owner-0-organization_user": str(second_member.pk),
+        }
+        params.update(self._get_org_edit_form_inline_params(user, org))
+        with patch.object(model_admin, "exclude", ("is_active",)):
+            response = self.client.post(
+                reverse(f"admin:{self.app_label}_organization_change", args=[org.pk]),
+                params,
+            )
+        self.assertEqual(response.status_code, 302)
+        org.refresh_from_db()
+        self.assertTrue(org.is_active)
+        owner.refresh_from_db()
+        self.assertEqual(owner.organization_user_id, second_member.pk)
+
 
 class TestBasicUsersIntegration(
     TestOrganizationMixin, TestUserAdditionalFieldsMixin, TestCase

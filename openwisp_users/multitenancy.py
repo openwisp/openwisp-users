@@ -2,7 +2,6 @@ from functools import wraps
 
 from django.contrib import messages
 from django.contrib.auth import get_user_model
-from django.core.exceptions import FieldDoesNotExist
 from django.db.models import Q
 from django.http import HttpResponseRedirect
 from django.utils.translation import gettext_lazy as _
@@ -10,11 +9,11 @@ from swapper import load_model
 
 from openwisp_utils.admin_theme.filters import AutocompleteFilter
 
+from .utils import organization_path_is_valid
 from .widgets import SHARED_SYSTEMWIDE_LABEL, OrganizationAutocompleteSelect
 
 User = get_user_model()
 OrganizationUser = load_model("openwisp_users", "OrganizationUser")
-Organization = load_model("openwisp_users", "Organization")
 
 
 class MultitenantAdminMixin(object):
@@ -69,19 +68,9 @@ class MultitenantAdminMixin(object):
             path = "organization"
             if not hasattr(self.model, "organization") and self.multitenant_parent:
                 path = f"{self.multitenant_parent}__organization"
-            model = self.model
-            try:
-                for part in path.split("__"):
-                    field = model._meta.get_field(part)
-                    if not (field.concrete and (field.many_to_one or field.one_to_one)):
-                        break
-                    model = field.related_model
-                else:
-                    if model == Organization:
-                        # Row permission checks otherwise fetch each organization.
-                        qs = qs.select_related(path)
-            except FieldDoesNotExist:
-                pass
+            if organization_path_is_valid(self.model, path):
+                # Row permission checks otherwise fetch each organization.
+                qs = qs.select_related(path)
         user = request.user
         if self.model == User:
             return self.multitenant_behaviour_for_user_admin(request)
@@ -222,22 +211,21 @@ class MultitenantAdminMixin(object):
                 path = "organization"
                 if not hasattr(self.model, "organization") and self.multitenant_parent:
                     path = f"{self.multitenant_parent}__organization"
-                model = self.model
-                try:
-                    for part in path.split("__"):
-                        field = model._meta.get_field(part)
-                        if not (
-                            field.concrete and (field.many_to_one or field.one_to_one)
-                        ):
-                            break
-                        model = field.related_model
-                    else:
-                        db_path = path
-                except FieldDoesNotExist:
-                    pass
+                if organization_path_is_valid(self.model, path):
+                    db_path = path
             if db_path is not None:
-                blocked = queryset.filter(**{f"{db_path}__is_active": False}).exists()
-            else:
+                conditions = Q(**{f"{db_path}__is_active": False})
+                if db_path == "organization" and self.multitenant_parent:
+                    parent_path = f"{self.multitenant_parent}__organization"
+                    if organization_path_is_valid(self.model, parent_path):
+                        conditions |= Q(organization__isnull=True) & Q(
+                            **{f"{parent_path}__is_active": False}
+                        )
+                    else:
+                        db_path = None
+                if db_path is not None:
+                    blocked = queryset.filter(conditions).exists()
+            if db_path is None:
                 blocked = any(
                     organization is not None and not organization.is_active
                     for organization in (
