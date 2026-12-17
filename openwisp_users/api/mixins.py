@@ -309,7 +309,11 @@ class FilterSerializerByOrganization(OrgLookup):
                     if isinstance(obj, Organization):
                         organization = obj
                     elif not self._organization_relation_is_valid(obj.__class__):
-                        if organization_filter is None:
+                        # User and other non-tenant models rely on the field's queryset.
+                        if (
+                            not hasattr(obj, "organization")
+                            or organization_filter is None
+                        ):
                             return
                         raise SerializerValidationError(_("Object is not available."))
                     else:

@@ -6,7 +6,11 @@ from django.contrib.auth.models import Permission
 from django.test import RequestFactory, TestCase
 from django.urls import reverse
 from rest_framework import serializers
-from rest_framework.generics import ListAPIView, ListCreateAPIView
+from rest_framework.generics import (
+    ListAPIView,
+    ListCreateAPIView,
+    RetrieveUpdateAPIView,
+)
 from rest_framework.response import Response
 from rest_framework.test import APIRequestFactory, force_authenticate
 from rest_framework.views import APIView
@@ -16,11 +20,12 @@ from openwisp_users.api.mixins import (
     FilterByOrganizationManaged,
     FilterByParentManaged,
     FilterSerializerByOrgManaged,
+    ProtectedAPIMixin,
 )
 from openwisp_users.api.permissions import DisabledOrgReadOnly
 from openwisp_users.api.throttling import AuthRateThrottle
 
-from ..models import Bio, Book, Shelf, Tag, Template
+from ..models import Bio, Book, Config, Shelf, Tag, Template
 from ..serializers import BookManagerSerializer
 from ..views import TemplateDetailView, TemplateDisabledOrgWriteAllowedDetailView
 from .mixins import TestMultitenancyMixin
@@ -1215,3 +1220,67 @@ class TestPermissionClasses(TestMultitenancyMixin, TestCase):
                     context={"request": request},
                 )
                 self.assertEqual(serializer.is_valid(), allowed, serializer.errors)
+
+    def test_dynamic_user_relation_can_use_its_scoped_queryset(self):
+        class ManagedUserField(serializers.PrimaryKeyRelatedField):
+            def get_queryset(self):
+                return User.objects.filter(pk=self.context["request"].user.pk)
+
+        class BioSerializer(FilterSerializerByOrgManaged, serializers.ModelSerializer):
+            user = ManagedUserField()
+
+            class Meta:
+                model = Bio
+                fields = ("website", "organization", "user")
+
+        org = self._create_org(name="managed-user-field")
+        manager = self._create_administrator(organizations=[org])
+        other = self._create_user(username="other-dynamic-user")
+        request = APIRequestFactory().post("/")
+        request.user = manager
+        for user, allowed in ((manager, True), (other, False)):
+            with self.subTest(user=user):
+                serializer = BioSerializer(
+                    data={"organization": str(org.pk), "user": str(user.pk)},
+                    context={"request": request},
+                )
+                self.assertEqual(serializer.is_valid(), allowed, serializer.errors)
+
+    def test_nullable_parent_update(self):
+        class ConfigSerializer(serializers.ModelSerializer):
+            class Meta:
+                model = Config
+                fields = ("name",)
+
+        class ConfigView(ProtectedAPIMixin, RetrieveUpdateAPIView):
+            organization_field = "template__organization"
+            queryset = Config.objects.all()
+            serializer_class = ConfigSerializer
+
+        obj = Config.objects.create(
+            name="before", organization=self._get_org(), template=None
+        )
+        request = APIRequestFactory().patch("/", {"name": "after"})
+        force_authenticate(request, user=self._get_admin())
+        with patch("openwisp_users.api.permissions.logger.exception"):
+            response = ConfigView.as_view()(request, pk=obj.pk)
+        self.assertEqual(response.status_code, 200)
+        obj.refresh_from_db()
+        self.assertEqual(obj.name, "after")
+        obj.organization.is_active = False
+        obj.organization.save()
+        request = APIRequestFactory().patch("/", {"name": "blocked"})
+        force_authenticate(request, user=self._get_admin())
+        response = ConfigView.as_view()(request, pk=obj.pk)
+        self.assertEqual(response.status_code, 403)
+        obj.refresh_from_db()
+        self.assertEqual(obj.name, "after")
+
+        obj.organization.is_active = True
+        obj.organization.save()
+        ConfigView.organization_field = "template__misspelled"
+        request = APIRequestFactory().patch("/", {"name": "invalid"})
+        force_authenticate(request, user=self._get_admin())
+        with patch("openwisp_users.api.permissions.logger.exception"):
+            response = ConfigView.as_view()(request, pk=obj.pk)
+        self.assertEqual(response.status_code, 403)

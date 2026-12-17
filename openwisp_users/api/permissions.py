@@ -7,7 +7,7 @@ from rest_framework.permissions import (
 )
 from swapper import load_model
 
-from ..utils import user_not_allowed_to_change_owner
+from ..utils import organization_path_is_valid, user_not_allowed_to_change_owner
 
 Organization = load_model("openwisp_users", "Organization")
 logger = logging.getLogger(__name__)
@@ -19,6 +19,10 @@ class ObjectOrganizationMixin(object):
         fields = organization_field.split("__")
         accessed_object = obj
         for field in fields:
+            if accessed_object is None:
+                if organization_path_is_valid(type(obj), organization_field):
+                    return None
+                raise AttributeError("Invalid organization path.")
             accessed_object = getattr(accessed_object, field, False)
             if accessed_object is False:
                 raise AttributeError(
@@ -127,6 +131,12 @@ class DisabledOrgReadOnly(ObjectOrganizationMixin, BasePermission):
                 view.__class__.__name__,
             )
             return False
+        if (
+            organization is None
+            and getattr(view, "organization_field", "organization") != "organization"
+        ):
+            # A missing parent must not bypass the object's direct organization.
+            organization = getattr(obj, "organization", None)
         return organization is None or (
             isinstance(organization, Organization) and organization.is_active
         )
