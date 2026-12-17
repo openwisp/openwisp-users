@@ -744,15 +744,25 @@ class OrganizationAdmin(
             and request.method == "POST"
             and obj.is_active
             and "is_active" not in self.get_readonly_fields(request, obj)
-            and "is_active" in self.get_form(request, obj).base_fields
-            and not forms.CheckboxInput().value_from_datadict(
-                request.POST, request.FILES, "is_active"
-            )
         ):
-            for inline in inlines:
-                if getattr(inline, "disabled_organization_write_protection", True):
-                    inline.has_add_permission = lambda request, obj=None: False
-                    inline.has_change_permission = lambda request, obj=None: False
+            active_field = self.get_form(request, obj).base_fields.get("is_active")
+            if active_field:
+                value = active_field.widget.value_from_datadict(
+                    request.POST, request.FILES, "is_active"
+                )
+                try:
+                    is_active = active_field.clean(value)
+                except ValidationError:
+                    return inlines
+                if not is_active:
+                    for inline in inlines:
+                        if getattr(
+                            inline, "disabled_organization_write_protection", True
+                        ):
+                            inline.has_add_permission = lambda request, obj=None: False
+                            inline.has_change_permission = (
+                                lambda request, obj=None: False
+                            )
         return inlines
 
     def has_change_permission(self, request, obj=None):

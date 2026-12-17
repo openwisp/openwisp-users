@@ -5,6 +5,7 @@ import smtplib
 import uuid
 from unittest.mock import patch
 
+from django import forms
 from django.apps import apps as django_apps
 from django.contrib import admin as django_admin
 from django.contrib.auth import REDIRECT_FIELD_NAME, get_user, get_user_model
@@ -12,7 +13,7 @@ from django.contrib.auth.hashers import make_password
 from django.contrib.auth.models import Permission
 from django.core import mail
 from django.core.exceptions import ValidationError
-from django.db import DEFAULT_DB_ALIAS
+from django.db import DEFAULT_DB_ALIAS, models
 from django.template.defaultfilters import date
 from django.test import RequestFactory, TestCase, override_settings
 from django.urls import reverse
@@ -3218,6 +3219,43 @@ class TestUsersAdmin(
         self.assertTrue(org.is_active)
         owner.refresh_from_db()
         self.assertEqual(owner.organization_user_id, second_member.pk)
+
+    def test_select_widget_disabling_org_blocks_owner_change(self):
+        org = self._create_org(name="select-widget-org")
+        first = self._create_user(username="first", email="first@example.com")
+        second = self._create_user(username="second", email="second@example.com")
+        first_member = self._create_org_user(organization=org, user=first)
+        second_member = self._create_org_user(organization=org, user=second)
+        owner = self._create_org_owner(organization=org, organization_user=first_member)
+        admin_user = self._get_admin()
+        self.client.force_login(admin_user)
+        model_admin = django_admin.site._registry[Organization]
+        params = {
+            "name": org.name,
+            "slug": org.slug,
+            "is_active": "0",
+            "owner-TOTAL_FORMS": "1",
+            "owner-INITIAL_FORMS": "1",
+            "owner-0-id": str(owner.pk),
+            "owner-0-organization": str(org.pk),
+            "owner-0-organization_user": str(second_member.pk),
+        }
+        params.update(self._get_org_edit_form_inline_params(admin_user, org))
+        overrides = {
+            models.BooleanField: {
+                "widget": forms.Select(choices=[("1", "Yes"), ("0", "No")])
+            }
+        }
+        with patch.object(model_admin, "formfield_overrides", overrides):
+            response = self.client.post(
+                reverse(f"admin:{self.app_label}_organization_change", args=[org.pk]),
+                params,
+            )
+        self.assertEqual(response.status_code, 302)
+        org.refresh_from_db()
+        owner.refresh_from_db()
+        self.assertFalse(org.is_active)
+        self.assertEqual(owner.organization_user_id, first_member.pk)
 
 
 class TestBasicUsersIntegration(
