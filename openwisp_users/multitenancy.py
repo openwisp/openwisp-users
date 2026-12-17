@@ -14,6 +14,7 @@ from .widgets import SHARED_SYSTEMWIDE_LABEL, OrganizationAutocompleteSelect
 
 User = get_user_model()
 OrganizationUser = load_model("openwisp_users", "OrganizationUser")
+Organization = load_model("openwisp_users", "Organization")
 
 
 class MultitenantAdminMixin(object):
@@ -99,7 +100,7 @@ class MultitenantAdminMixin(object):
                 organization__in=user.organizations_managed,
                 organization__is_active=True,
             )
-        if self.model.__name__ == "Organization":
+        if issubclass(self.model, Organization):
             return qs.filter(pk__in=user.organizations_managed, is_active=True)
         elif not self.multitenant_parent:
             return qs
@@ -115,7 +116,7 @@ class MultitenantAdminMixin(object):
         Resolve an object's organization, including through
         ``multitenant_parent``.
         """
-        if self.model.__name__ == "Organization":
+        if isinstance(obj, Organization):
             return obj
         organization = getattr(obj, "organization", None)
         if organization is None and self.multitenant_parent:

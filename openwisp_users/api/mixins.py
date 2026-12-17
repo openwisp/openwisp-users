@@ -339,6 +339,12 @@ class FilterSerializerByOrganization(OrgLookup):
                     relation.validators.append(validate_related_objects)
         if queryset is None:
             return
+        if issubclass(queryset.model, Organization):
+            queryset = queryset.filter(is_active=True)
+            if organization_filter is not None:
+                queryset = queryset.filter(pk__in=organization_filter)
+            field.queryset = queryset
+            return
         # Some related models, such as User, have no organization field.
         # Leave their querysets unchanged for superusers and anonymous users.
         if organization_filter is None and not self._organization_relation_is_valid(

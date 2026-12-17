@@ -259,6 +259,14 @@ class TestUsersAdmin(GetEditFormInlineMixin, BaseTestUsersAdmin):
                 self.assertEqual("slug" in form.base_fields, active)
                 self.assertIn("is_active", form.base_fields)
 
+    def test_custom_organization_name_rejects_inline_changes(self):
+        original_name = Organization.__name__
+        try:
+            Organization.__name__ = "CustomOrganization"
+            self.test_disabled_organization_inline_rejects_posted_changes()
+        finally:
+            Organization.__name__ = original_name
+
 
 class TestUserPasswordExpiration(BaseTestUserPasswordExpiration):
     pass

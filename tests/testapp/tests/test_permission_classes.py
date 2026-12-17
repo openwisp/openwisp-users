@@ -1174,3 +1174,44 @@ class TestPermissionClasses(TestMultitenancyMixin, TestCase):
                 force_authenticate(request, user=self._get_admin())
                 response = DeferredTemplateDetailView.as_view()(request, pk=template.pk)
                 self.assertEqual(response.status_code, 200)
+
+    def test_static_org_slug_without_source_respects_scope(self):
+        class ShelfSerializer(
+            FilterSerializerByOrgManaged, serializers.ModelSerializer
+        ):
+            organization = serializers.PrimaryKeyRelatedField(read_only=True)
+            organization_slug = serializers.SlugRelatedField(
+                slug_field="slug",
+                queryset=load_model("openwisp_users", "Organization").objects.all(),
+                write_only=True,
+            )
+
+            class Meta:
+                model = Shelf
+                fields = ("name", "organization", "organization_slug")
+
+            def validate(self, data):
+                data["organization"] = data.pop("organization_slug")
+                return super().validate(data)
+
+        managed = self._create_org(name="static-managed-alias")
+        other = self._create_org(name="static-other-alias")
+        disabled = self._create_org(name="static-disabled-alias", is_active=False)
+        manager = self._create_administrator(organizations=[managed])
+        admin = self._get_admin()
+        for user, org, allowed in (
+            (manager, managed, True),
+            (manager, other, False),
+            (manager, disabled, False),
+            (admin, managed, True),
+            (admin, other, True),
+            (admin, disabled, False),
+        ):
+            with self.subTest(user=user, organization=org):
+                request = APIRequestFactory().post("/")
+                request.user = user
+                serializer = ShelfSerializer(
+                    data={"name": "shelf", "organization_slug": org.slug},
+                    context={"request": request},
+                )
+                self.assertEqual(serializer.is_valid(), allowed, serializer.errors)
