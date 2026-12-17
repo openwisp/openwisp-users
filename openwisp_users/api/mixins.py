@@ -81,9 +81,12 @@ class FilterByOrganization(OrgLookup):
 
     def get_queryset(self):
         qs = super().get_queryset()
-        if getattr(
-            self, "select_related_organization", True
-        ) and self._organization_relation_is_valid(qs.model):
+        # A deferred organization cannot also be loaded with select_related.
+        if (
+            getattr(self, "select_related_organization", True)
+            and not qs.query.deferred_loading[0]
+            and self._organization_relation_is_valid(qs.model)
+        ):
             qs = qs.select_related(self.org_field)
         if self.request.user.is_superuser:
             return qs
@@ -303,15 +306,18 @@ class FilterSerializerByOrganization(OrgLookup):
             ):
                 # Dynamic fields can ignore queryset, so check the resolved object.
                 def validate_related_object(obj):
-                    if not self._organization_relation_is_valid(obj.__class__):
+                    if isinstance(obj, Organization):
+                        organization = obj
+                    elif not self._organization_relation_is_valid(obj.__class__):
                         if organization_filter is None:
                             return
                         raise SerializerValidationError(_("Object is not available."))
-                    organization = obj
-                    for part in self.org_field.split("__"):
-                        organization = getattr(organization, part, None)
-                        if organization is None:
-                            break
+                    else:
+                        organization = obj
+                        for part in self.org_field.split("__"):
+                            organization = getattr(organization, part, None)
+                            if organization is None:
+                                break
                     if organization is None:
                         if organization_filter is None or self.include_shared:
                             return

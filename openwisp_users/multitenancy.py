@@ -56,9 +56,11 @@ class MultitenantAdminMixin(object):
         objects associated to organizations he/she is associated with
         """
         qs = super().get_queryset(request)
+        # Respect .only() and .defer(), which may omit the organization.
         if (
             self.disabled_organization_write_protection
             and getattr(self, "list_editable", ())
+            and not qs.query.deferred_loading[0]
             and request.resolver_match
             and request.resolver_match.url_name
             == f"{self.model._meta.app_label}_{self.model._meta.model_name}_changelist"

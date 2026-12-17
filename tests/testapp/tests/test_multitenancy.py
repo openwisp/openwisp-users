@@ -730,6 +730,22 @@ class TestMultitenancy(TestMultitenancyMixin, TestCase):
                 ]
         self.assertEqual(organizations, [org] * 3)
 
+    def test_editable_changelist_respects_deferred_organization(self):
+        class DeferredAdmin(admin.ModelAdmin):
+            def get_queryset(self, request):
+                return super().get_queryset(request).only("id", "name")
+
+        class DeferredShelfAdmin(MultitenantAdminMixin, DeferredAdmin):
+            list_editable = ("name",)
+
+        org = self._create_org(name="deferred-admin")
+        shelf = self._create_shelf(name="deferred", organization=org)
+        request = RequestFactory().get(reverse("admin:testapp_shelf_changelist"))
+        request.user = self._get_admin()
+        request.resolver_match = resolve(request.path)
+        model_admin = DeferredShelfAdmin(Shelf, admin.site)
+        self.assertEqual(list(model_admin.get_queryset(request)), [shelf])
+
 
 class TestParentActionGuard(TestMultitenancyMixin, TransactionTestCase):
     @isolate_apps("testapp")

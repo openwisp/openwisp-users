@@ -1122,3 +1122,55 @@ class TestPermissionClasses(TestMultitenancyMixin, TestCase):
                     context={"request": request},
                 )
                 self.assertEqual(serializer.is_valid(), allowed, serializer.errors)
+
+    def test_dynamic_org_slug_without_source_allows_managed_organization(self):
+        class OrganizationSlug(serializers.SlugRelatedField):
+            def get_queryset(self):
+                return load_model("openwisp_users", "Organization").objects.all()
+
+        class ShelfSerializer(
+            FilterSerializerByOrgManaged, serializers.ModelSerializer
+        ):
+            organization = serializers.PrimaryKeyRelatedField(read_only=True)
+            organization_slug = OrganizationSlug(slug_field="slug", write_only=True)
+
+            class Meta:
+                model = Shelf
+                fields = ("name", "organization", "organization_slug")
+
+            def validate(self, data):
+                data["organization"] = data.pop("organization_slug")
+                return super().validate(data)
+
+        managed = self._create_org(name="managed-alias")
+        other = self._create_org(name="other-alias")
+        disabled = self._create_org(name="disabled-alias", is_active=False)
+        manager = self._create_administrator(organizations=[managed])
+        request = APIRequestFactory().post("/")
+        request.user = manager
+        for org, allowed in ((managed, True), (other, False), (disabled, False)):
+            with self.subTest(organization=org):
+                serializer = ShelfSerializer(
+                    data={"name": "shelf", "organization_slug": org.slug},
+                    context={"request": request},
+                )
+                self.assertEqual(serializer.is_valid(), allowed, serializer.errors)
+                if allowed:
+                    self.assertEqual(serializer.save().organization, org)
+
+    def test_deferred_organization_queryset_remains_usable(self):
+        class DeferredTemplateDetailView(TemplateDetailView):
+            pass
+
+        organization = self._get_org()
+        template = self._create_template(organization=organization)
+        for queryset in (
+            Template.objects.only("id", "name"),
+            Template.objects.defer("organization"),
+        ):
+            with self.subTest(query=queryset.query.deferred_loading):
+                DeferredTemplateDetailView.queryset = queryset
+                request = APIRequestFactory().get("/")
+                force_authenticate(request, user=self._get_admin())
+                response = DeferredTemplateDetailView.as_view()(request, pk=template.pk)
+                self.assertEqual(response.status_code, 200)
