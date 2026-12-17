@@ -95,7 +95,16 @@ class FilterByOrganization(OrgLookup):
     def get_organization_queryset(self, qs):
         if self.request.user.is_anonymous:
             return
-        return qs.filter(self.queryset_organization_conditions)
+        qs = qs.filter(self.queryset_organization_conditions)
+        if self.org_field != "organization" and organization_path_is_valid(
+            qs.model, "organization"
+        ):
+            # A shared or missing parent does not make a private object shared.
+            organizations = getattr(self.request.user, self._user_attr)
+            qs = qs.filter(
+                Q(organization__in=organizations) | Q(organization__isnull=True)
+            )
+        return qs
 
 
 class FilterByOrganizationMembership(FilterByOrganization):

@@ -21,7 +21,8 @@ class ObjectOrganizationMixin(object):
         for field in fields:
             if accessed_object is None:
                 if organization_path_is_valid(type(obj), organization_field):
-                    return None
+                    # A missing parent must not make a private object look shared.
+                    return getattr(obj, "organization", None)
                 raise AttributeError("Invalid organization path.")
             accessed_object = getattr(accessed_object, field, False)
             if accessed_object is False:
@@ -29,6 +30,8 @@ class ObjectOrganizationMixin(object):
                     "Organization not found, `organization_field` not implemented "
                     "correctly."
                 )
+        if accessed_object is None and len(fields) > 1:
+            return getattr(obj, "organization", None)
         return accessed_object
 
 
@@ -131,12 +134,6 @@ class DisabledOrgReadOnly(ObjectOrganizationMixin, BasePermission):
                 view.__class__.__name__,
             )
             return False
-        if (
-            organization is None
-            and getattr(view, "organization_field", "organization") != "organization"
-        ):
-            # A missing parent must not bypass the object's direct organization.
-            organization = getattr(obj, "organization", None)
         return organization is None or (
             isinstance(organization, Organization) and organization.is_active
         )

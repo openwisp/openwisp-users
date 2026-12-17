@@ -1284,3 +1284,80 @@ class TestPermissionClasses(TestMultitenancyMixin, TestCase):
         with patch("openwisp_users.api.permissions.logger.exception"):
             response = ConfigView.as_view()(request, pk=obj.pk)
         self.assertEqual(response.status_code, 403)
+
+    def test_nullable_parent_does_not_expose_another_org(self):
+        class ConfigSerializer(serializers.ModelSerializer):
+            class Meta:
+                model = Config
+                fields = ("name",)
+
+        class ConfigView(
+            ProtectedAPIMixin, FilterByOrganizationManaged, RetrieveUpdateAPIView
+        ):
+            organization_field = "template__organization"
+            queryset = Config.objects.all()
+            serializer_class = ConfigSerializer
+
+        class UnfilteredConfigView(ProtectedAPIMixin, RetrieveUpdateAPIView):
+            organization_field = "template__organization"
+            queryset = Config.objects.all()
+            serializer_class = ConfigSerializer
+
+        managed = self._create_org(name="managed-parent")
+        other = self._create_org(name="other-parent")
+        manager = self._create_administrator(organizations=[managed])
+        manager.user_permissions.add(
+            *Permission.objects.filter(codename__in=("view_config", "change_config"))
+        )
+        shared_template = Template.objects.create(name="shared-parent")
+        for view, denied in ((ConfigView, 404), (UnfilteredConfigView, 403)):
+            for parent in (None, shared_template):
+                for org, status in ((managed, 200), (other, denied)):
+                    with self.subTest(view=view, organization=org, parent=parent):
+                        obj = Config.objects.create(
+                            name=org.name, organization=org, template=parent
+                        )
+                        request = APIRequestFactory().get("/")
+                        force_authenticate(request, user=manager)
+                        response = view.as_view()(request, pk=obj.pk)
+                        self.assertEqual(response.status_code, status)
+                        request = APIRequestFactory().patch("/", {"name": "updated"})
+                        force_authenticate(request, user=manager)
+                        response = view.as_view()(request, pk=obj.pk)
+                        self.assertEqual(response.status_code, status)
+                        obj.refresh_from_db()
+                        self.assertEqual(
+                            obj.name, "updated" if status == 200 else org.name
+                        )
+
+    def test_nullable_parent_list_does_not_expose_another_org(self):
+        class ConfigSerializer(serializers.ModelSerializer):
+            class Meta:
+                model = Config
+                fields = ("name",)
+
+        class ConfigListView(
+            ProtectedAPIMixin, FilterByOrganizationManaged, ListAPIView
+        ):
+            organization_field = "template__organization"
+            queryset = Config.objects.all()
+            serializer_class = ConfigSerializer
+
+        managed = self._create_org(name="managed-parent-list")
+        other = self._create_org(name="other-parent-list")
+        manager = self._create_administrator(organizations=[managed])
+        manager.user_permissions.add(Permission.objects.get(codename="view_config"))
+        shared_template = Template.objects.create(name="shared-list")
+        for parent in (None, shared_template):
+            for org in (managed, other):
+                Config.objects.create(name=org.name, organization=org, template=parent)
+        request = APIRequestFactory().get("/")
+        force_authenticate(request, user=manager)
+        response = ConfigListView.as_view()(request)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual([item["name"] for item in response.data], [managed.name] * 2)
+        request = APIRequestFactory().get("/")
+        force_authenticate(request, user=self._get_admin())
+        response = ConfigListView.as_view()(request)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(response.data), 4)
