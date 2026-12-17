@@ -3257,6 +3257,45 @@ class TestUsersAdmin(
         self.assertFalse(org.is_active)
         self.assertEqual(owner.organization_user_id, first_member.pk)
 
+    def test_disabled_active_form_field_allows_inline_changes(self):
+        org = self._create_org(name="disabled-active-field")
+        first = self._create_user(
+            username="first-field", email="first-field@example.com"
+        )
+        second = self._create_user(
+            username="second-field", email="second-field@example.com"
+        )
+        first_member = self._create_org_user(organization=org, user=first)
+        second_member = self._create_org_user(organization=org, user=second)
+        owner = self._create_org_owner(organization=org, organization_user=first_member)
+        admin_user = self._get_admin()
+        self.client.force_login(admin_user)
+        model_admin = django_admin.site._registry[Organization]
+        params = {
+            "name": org.name,
+            "slug": org.slug,
+            "owner-TOTAL_FORMS": "1",
+            "owner-INITIAL_FORMS": "1",
+            "owner-0-id": str(owner.pk),
+            "owner-0-organization": str(org.pk),
+            "owner-0-organization_user": str(second_member.pk),
+        }
+        params.update(self._get_org_edit_form_inline_params(admin_user, org))
+        with patch.object(
+            model_admin,
+            "formfield_overrides",
+            {models.BooleanField: {"disabled": True}},
+        ):
+            response = self.client.post(
+                reverse(f"admin:{self.app_label}_organization_change", args=[org.pk]),
+                params,
+            )
+        self.assertEqual(response.status_code, 302)
+        org.refresh_from_db()
+        owner.refresh_from_db()
+        self.assertTrue(org.is_active)
+        self.assertEqual(owner.organization_user_id, second_member.pk)
+
 
 class TestBasicUsersIntegration(
     TestOrganizationMixin, TestUserAdditionalFieldsMixin, TestCase

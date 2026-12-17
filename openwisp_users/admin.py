@@ -746,7 +746,7 @@ class OrganizationAdmin(
             and "is_active" not in self.get_readonly_fields(request, obj)
         ):
             active_field = self.get_form(request, obj).base_fields.get("is_active")
-            if active_field:
+            if active_field and not active_field.disabled:
                 value = active_field.widget.value_from_datadict(
                     request.POST, request.FILES, "is_active"
                 )
