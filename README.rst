@@ -7,20 +7,12 @@ openwisp-users
 .. image:: https://coveralls.io/repos/openwisp/openwisp-users/badge.svg
     :target: https://coveralls.io/r/openwisp/openwisp-users
 
-.. image:: https://img.shields.io/librariesio/release/github/openwisp/openwisp-users
-    :target: https://libraries.io/github/openwisp/openwisp-users#repository_dependencies
-    :alt: Dependency monitoring
-
 .. image:: https://badge.fury.io/py/openwisp-users.svg
-    :target: http://badge.fury.io/py/openwisp-users
+    :target: https://pypi.org/project/openwisp-users/
 
 .. image:: https://pepy.tech/badge/openwisp-users
     :target: https://pepy.tech/project/openwisp-users
     :alt: downloads
-
-.. image:: https://img.shields.io/badge/code%20style-black-000000.svg
-    :target: https://pypi.org/project/black/
-    :alt: code style: black
 
 ----
 
