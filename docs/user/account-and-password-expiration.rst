@@ -82,6 +82,11 @@ are **exempt** from password expiration enforcement. Even if the user's
 local password has expired, the user is not blocked as long as the session
 was not marked as password-based.
 
+If a user with a connected social account signs in with an expired local
+password and reaches the password-change page, an additional **Remove
+password** option is shown so they can clear their local password and rely
+solely on social authentication going forward.
+
 REST API behavior
 ~~~~~~~~~~~~~~~~~
 

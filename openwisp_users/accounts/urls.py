@@ -14,7 +14,12 @@ from django.urls import include, path, re_path, reverse_lazy
 from django.views.generic import RedirectView
 from django.views.generic.base import TemplateView
 
-from .views import password_change, password_change_success
+from .views import (
+    password_change,
+    password_change_success,
+    password_remove,
+    password_remove_success,
+)
 
 redirect_view = RedirectView.as_view(url=reverse_lazy("admin:index"))
 
@@ -45,6 +50,16 @@ urlpatterns = [
         "password/change/success/",
         password_change_success,
         name="account_change_password_success",
+    ),
+    path(
+        "password/remove/",
+        password_remove,
+        name="account_remove_password",
+    ),
+    path(
+        "password/remove/success/",
+        password_remove_success,
+        name="account_remove_password_success",
     ),
     # password reset
     path("password/reset/", views.password_reset, name="account_reset_password"),

@@ -132,6 +132,12 @@ class AbstractUser(BaseUser):
         self.password_updated = localdate()
         return super().set_password(*args, **kwargs)
 
+    def remove_password(self):
+        """Replace local password with an unusable one and persist the change."""
+        self.set_unusable_password()
+        self.password_updated = None
+        self.save(update_fields=["password", "password_updated"])
+
     def has_password_expired(self):
         if not self.has_usable_password() or self.password_updated is None:
             return False

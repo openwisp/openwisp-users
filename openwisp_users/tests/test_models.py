@@ -492,6 +492,17 @@ class TestUsers(TestOrganizationMixin, TestCase):
             ):
                 self.assertEqual(end_user.has_password_expired(), False)
 
+    @patch.object(app_settings, "STAFF_USER_PASSWORD_EXPIRATION", 10)
+    def test_remove_password(self):
+        admin = self._create_admin(password_updated=localdate() - timedelta(days=30))
+        self.assertEqual(admin.has_usable_password(), True)
+        self.assertEqual(admin.has_password_expired(), True)
+        admin.remove_password()
+        admin.refresh_from_db()
+        self.assertEqual(admin.has_usable_password(), False)
+        self.assertIsNone(admin.password_updated)
+        self.assertEqual(admin.has_password_expired(), False)
+
     @patch.object(app_settings, "USER_PASSWORD_EXPIRATION", 30)
     @patch.object(app_settings, "STAFF_USER_PASSWORD_EXPIRATION", 90)
     def test_password_expiration_mail(self):

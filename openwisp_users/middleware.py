@@ -31,6 +31,7 @@ class PasswordExpirationMiddleware:
 
     exempted_url_names = [
         "account_change_password",
+        "account_remove_password",
         "admin:logout",
         "account_logout",
         "account_reset_password",
