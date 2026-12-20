@@ -344,7 +344,9 @@ setting, otherwise a ``400`` response is returned.
 
     When creating organization memberships, the organization manager flag
     is represented internally by the ``is_admin`` field in the
-    ``organization_users`` payload.
+    ``organization_users`` payload. ``remove`` is a write-only boolean;
+    setting it to ``true`` skips membership creation. The ``remove`` field
+    is not returned by GET requests.
 
 Get User Detail
 ~~~~~~~~~~~~~~~
@@ -364,7 +366,10 @@ Change User Detail
 
     When editing organization memberships, the organization manager flag
     is represented internally by the ``is_admin`` field in the
-    ``organization_users`` payload.
+    ``organization_users`` payload. Submitting the same ``is_admin`` value
+    leaves the membership unchanged. To remove a membership, set the
+    write-only ``remove`` field to ``true``. The ``remove`` field is not
+    returned by GET requests.
 
 Patch User Detail
 ~~~~~~~~~~~~~~~~~
@@ -377,7 +382,37 @@ Patch User Detail
 
     When patching organization memberships, the organization manager flag
     is represented internally by the ``is_admin`` field in the
-    ``organization_users`` payload.
+    ``organization_users`` payload. Submitting the same ``is_admin`` value
+    leaves the membership unchanged. To remove a membership, set the
+    write-only ``remove`` field to ``true``. The ``remove`` field is not
+    returned by GET requests.
+
+To change the organization manager role, send the new ``is_admin`` value:
+
+.. code-block:: json
+
+    {
+        "organization_users": [
+            {
+                "organization": "8f7c1a30-2c8c-4f6b-9d67-0f4e2a3f9a11",
+                "is_admin": true
+            }
+        ]
+    }
+
+To remove the membership, set ``remove`` to ``true``:
+
+.. code-block:: json
+
+    {
+        "organization_users": [
+            {
+                "organization": "8f7c1a30-2c8c-4f6b-9d67-0f4e2a3f9a11",
+                "is_admin": false,
+                "remove": true
+            }
+        ]
+    }
 
 Delete User
 ~~~~~~~~~~~

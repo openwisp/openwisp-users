@@ -7,6 +7,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.hashers import make_password
 from django.contrib.auth.models import Permission
 from django.core import mail
+from django.core.exceptions import ValidationError
 from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils.timezone import localdate, timedelta
@@ -22,6 +23,7 @@ Organization = load_model("openwisp_users", "Organization")
 User = get_user_model()
 Group = load_model("openwisp_users", "Group")
 OrganizationUser = load_model("openwisp_users", "OrganizationUser")
+OrganizationOwner = load_model("openwisp_users", "OrganizationOwner")
 
 
 class TestUsersApi(
@@ -37,8 +39,11 @@ class TestUsersApi(
 
     def test_organization_user_is_admin_label(self):
         serializer = OrganizationUserSerializer()
-        self.assertEqual(list(serializer.fields), ["organization", "is_admin"])
+        self.assertEqual(
+            list(serializer.fields), ["organization", "is_admin", "remove"]
+        )
         self.assertEqual(serializer.fields["is_admin"].label, "Organization manager")
+        self.assertTrue(serializer.fields["remove"].write_only)
 
     # Tests for Organization Model API endpoints
     def test_organization_list_api(self):
@@ -930,6 +935,27 @@ class TestUsersApi(
         r = self.client.post(path, data, content_type="application/json")
         self.assertEqual(r.status_code, 201)
 
+    def test_create_user_with_org_user_remove_api(self):
+        path = reverse("users:user_list")
+        org1 = self._get_org()
+        data = {
+            "username": "tester",
+            "email": "tester@test.com",
+            "password": "accepted123",
+            "organization_users": {
+                "is_admin": False,
+                "organization": org1.pk,
+                "remove": True,
+            },
+        }
+        r = self.client.post(path, data, content_type="application/json")
+        self.assertEqual(r.status_code, 201)
+        user = User.objects.get(username="tester")
+        self.assertFalse(
+            OrganizationUser.objects.filter(user=user, organization=org1).exists(),
+            "remove: true must not create a membership when creating a user",
+        )
+
     def test_post_with_no_email(self):
         path = reverse("users:user_list")
         data = {"username": "", "email": "", "password": ""}
@@ -997,11 +1023,19 @@ class TestUsersApi(
         org1 = self._create_org(name="org1")
         self._create_org_user(user=user1, organization=org1)
         path = reverse("users:user_detail", args=(user1.pk,))
-        data = {"organization_users": [{"is_admin": False, "organization": org1.pk}]}
+        data = {
+            "organization_users": [
+                {"is_admin": False, "organization": org1.pk, "remove": True}
+            ]
+        }
         with self.assertNumQueries(17):
             r = self.client.patch(path, data, content_type="application/json")
         self.assertEqual(r.status_code, 200)
         self.assertEqual(r.data["organization_users"], [])
+        self.assertFalse(
+            OrganizationUser.objects.filter(user=user1, organization=org1).exists(),
+            "remove: true must delete the organization membership",
+        )
 
     def test_make_user_org_admin_api(self):
         user1 = self._create_user(username="user1", email="user1@email.com")
@@ -1012,6 +1046,158 @@ class TestUsersApi(
         r = self.client.patch(path, data, content_type="application/json")
         self.assertEqual(r.status_code, 200)
         self.assertTrue(r.data["organization_users"][0]["is_admin"])
+
+    def test_patch_org_user_unchanged_is_admin_api(self):
+        user1 = self._create_user(username="user1", email="user1@email.com")
+        org1 = self._create_org(name="org1")
+        org_user = self._create_org_user(user=user1, organization=org1)
+        path = reverse("users:user_detail", args=(user1.pk,))
+        with self.assertNumQueries(5):
+            r = self.client.get(path)
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(
+            r.data["organization_users"],
+            [{"organization": org1.pk, "is_admin": False}],
+            "GET must return the membership without the write-only remove field",
+        )
+        data = {"organization_users": r.data["organization_users"]}
+        with self.assertNumQueries(11):
+            r = self.client.patch(path, data, content_type="application/json")
+        self.assertEqual(r.status_code, 200)
+        self.assertTrue(
+            OrganizationUser.objects.filter(pk=org_user.pk).exists(),
+            "submitting an unchanged is_admin value must not delete the membership",
+        )
+        self.assertEqual(
+            r.data["organization_users"],
+            [{"organization": org1.pk, "is_admin": False}],
+            "the response must still contain the unchanged membership",
+        )
+
+    def test_patch_nonexistent_org_user_remove_api(self):
+        user1 = self._create_user(username="user1", email="user1@email.com")
+        org1 = self._create_org(name="org1")
+        path = reverse("users:user_detail", args=(user1.pk,))
+        data = {
+            "organization_users": [
+                {"is_admin": False, "organization": org1.pk, "remove": True}
+            ]
+        }
+        r = self.client.patch(path, data, content_type="application/json")
+        self.assertEqual(r.status_code, 200)
+        self.assertFalse(
+            OrganizationUser.objects.filter(user=user1, organization=org1).exists(),
+            "remove: true must not create a nonexistent membership",
+        )
+        self.assertEqual(r.data["organization_users"], [])
+
+    def test_patch_empty_org_user_list_preserves_membership_api(self):
+        user1 = self._create_user(username="user1", email="user1@email.com")
+        org1 = self._create_org(name="org1")
+        org_user = self._create_org_user(user=user1, organization=org1)
+        path = reverse("users:user_detail", args=(user1.pk,))
+        r = self.client.patch(
+            path, {"organization_users": []}, content_type="application/json"
+        )
+        self.assertEqual(r.status_code, 200)
+        self.assertTrue(
+            OrganizationUser.objects.filter(pk=org_user.pk).exists(),
+            "an empty organization_users list must preserve existing memberships",
+        )
+        self.assertEqual(
+            r.data["organization_users"],
+            [{"organization": org1.pk, "is_admin": False}],
+        )
+
+    def test_patch_remove_org_user_only_selected_organization_api(self):
+        user1 = self._create_user(username="user1", email="user1@email.com")
+        org1 = self._create_org(name="org1")
+        org2 = self._create_org(name="org2", slug="org2")
+        self._create_org_user(user=user1, organization=org1)
+        org2_user = self._create_org_user(user=user1, organization=org2)
+        path = reverse("users:user_detail", args=(user1.pk,))
+        data = {
+            "organization_users": [
+                {"is_admin": False, "organization": org1.pk, "remove": True}
+            ]
+        }
+        r = self.client.patch(path, data, content_type="application/json")
+        self.assertEqual(r.status_code, 200)
+        self.assertFalse(
+            OrganizationUser.objects.filter(user=user1, organization=org1).exists(),
+            "the requested membership must be deleted",
+        )
+        self.assertTrue(
+            OrganizationUser.objects.filter(pk=org2_user.pk).exists(),
+            "other organization memberships must remain unchanged",
+        )
+        self.assertEqual(
+            r.data["organization_users"],
+            [{"organization": org2.pk, "is_admin": False}],
+        )
+
+    def test_patch_org_user_nonsuperuser_read_only_api(self):
+        org1 = self._create_org(name="org1")
+        manager = self._create_user(username="manager", email="manager@test.com")
+        self._create_org_user(organization=org1, user=manager, is_admin=True)
+        manager.groups.add(Group.objects.get(name="Administrator"))
+        user1 = self._create_user(username="user1", email="user1@email.com")
+        org_user = self._create_org_user(user=user1, organization=org1)
+        self.client.force_login(manager)
+        path = reverse("users:user_detail", args=(user1.pk,))
+        data = {
+            "organization_users": [
+                {"is_admin": False, "organization": org1.pk, "remove": True}
+            ]
+        }
+        r = self.client.patch(path, data, content_type="application/json")
+        self.assertEqual(r.status_code, 200)
+        self.assertTrue(
+            OrganizationUser.objects.filter(pk=org_user.pk).exists(),
+            "organization_users must be read-only for non-superusers",
+        )
+
+    def test_patch_org_user_owner_downgrade_rejected_api(self):
+        user1 = self._create_user(username="user1", email="user1@email.com")
+        org1 = self._create_org(name="org1")
+        org_user = self._create_org_user(user=user1, organization=org1, is_admin=True)
+        self.assertTrue(
+            OrganizationOwner.objects.filter(organization=org1).exists(),
+            "the first organization manager must be the organization owner",
+        )
+        path = reverse("users:user_detail", args=(user1.pk,))
+        data = {"organization_users": [{"is_admin": False, "organization": org1.pk}]}
+        with self.assertRaisesMessage(
+            ValidationError, "is the owner of the organization"
+        ):
+            self.client.patch(path, data, content_type="application/json")
+        org_user.refresh_from_db()
+        self.assertTrue(
+            org_user.is_admin,
+            "the owner must keep the manager role after a rejected downgrade",
+        )
+
+    def test_patch_inactive_org_user_unchanged_api(self):
+        user1 = self._create_user(username="user1", email="user1@email.com")
+        org1 = self._create_org(name="org1", is_active=False)
+        org_user = self._create_org_user(user=user1, organization=org1)
+        path = reverse("users:user_detail", args=(user1.pk,))
+        data = {
+            "organization_users": [
+                {"is_admin": True, "organization": org1.pk, "remove": True}
+            ]
+        }
+        r = self.client.patch(path, data, content_type="application/json")
+        self.assertEqual(r.status_code, 200)
+        org_user.refresh_from_db()
+        self.assertFalse(
+            org_user.is_admin,
+            "inactive organization membership role must remain unchanged",
+        )
+        self.assertTrue(
+            OrganizationUser.objects.filter(pk=org_user.pk).exists(),
+            "inactive organization membership must not be deleted",
+        )
 
     def test_assign_user_to_groups_api(self):
         user = self._get_user()

@@ -198,12 +198,14 @@ class OrgUserCustomPrimarykeyRelatedField(serializers.PrimaryKeyRelatedField):
 
 class OrganizationUserSerializer(serializers.ModelSerializer):
     organization = OrgUserCustomPrimarykeyRelatedField(allow_null=True)
+    remove = serializers.BooleanField(required=False, default=False, write_only=True)
 
     class Meta:
         model = OrganizationUser
         fields = (
             "organization",
             "is_admin",
+            "remove",
         )
 
     def to_internal_value(self, data):
@@ -305,7 +307,8 @@ class SuperUserListSerializer(BaseSuperUserSerializer):
             instance.groups.add(*group_data)
 
         if org_user_data:
-            if org_user_data.get("organization") is not None:
+            remove = org_user_data.pop("remove", False)
+            if org_user_data.get("organization") is not None and not remove:
                 org_user_data["user"] = instance
                 org_user_instance = OrganizationUser(**org_user_data)
                 org_user_instance.full_clean()
@@ -370,6 +373,7 @@ class SuperUserDetailSerializer(BaseSuperUserSerializer):
         org_user_data = dict()
         if validated_data.get("organization_users"):
             org_user_data = validated_data.pop("organization_users")
+        remove = org_user_data.pop("remove", False)
 
         if org_user_data.get("organization") is not None:
             org_user = None
@@ -384,13 +388,16 @@ class SuperUserDetailSerializer(BaseSuperUserSerializer):
                     str(org_user_data["organization"].id)
                     in instance.organizations_dict.keys()
                 ):
-                    if org_user.is_admin != org_user_data.get("is_admin"):
+                    if remove:
+                        org_user.delete()
+                    elif (
+                        "is_admin" in org_user_data
+                        and org_user.is_admin != org_user_data["is_admin"]
+                    ):
                         org_user.is_admin = org_user_data["is_admin"]
                         org_user.full_clean()
                         org_user.save()
-                    else:
-                        org_user.delete()
-            else:
+            elif not remove:
                 org_user_data["user"] = instance
                 org_user_instance = OrganizationUser(**org_user_data)
                 org_user_instance.full_clean()
