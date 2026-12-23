@@ -8,6 +8,8 @@ from django.utils.translation import gettext_lazy as _
 from django.utils.translation import ngettext_lazy
 from swapper import get_model_name
 
+from .signals import organization_changed
+
 
 class ValidateOrgMixin(object):
     """
@@ -81,6 +83,7 @@ class OrgMixin(ValidateOrgMixin, models.Model):
     - adds a ``ForeignKey`` field to the ``Organization`` model
       (the relation cannot be NULL)
     - implements ``_validate_org_relation`` method
+    - emits ``organization_changed`` when the organization changes
     """
 
     organization = models.ForeignKey(
@@ -91,6 +94,61 @@ class OrgMixin(ValidateOrgMixin, models.Model):
 
     class Meta:
         abstract = True
+
+    @classmethod
+    def from_db(cls, db, field_names, values, **kwargs):
+        instance = super().from_db(db, field_names, values, **kwargs)
+        org_field = cls._meta.get_field("organization")
+        if org_field.attname in field_names:
+            instance._initial_organization_id = getattr(instance, org_field.attname)
+        else:
+            instance._initial_organization_id = models.DEFERRED
+        return instance
+
+    def refresh_from_db(self, using=None, fields=None, **kwargs):
+        if fields is not None:
+            fields = set(fields)
+        super().refresh_from_db(using=using, fields=fields, **kwargs)
+        org_field = self._meta.get_field("organization")
+        org_refreshed = fields is None or bool(
+            fields.intersection((org_field.name, org_field.attname))
+        )
+        if org_refreshed and org_field.attname not in self.get_deferred_fields():
+            self._initial_organization_id = getattr(self, org_field.attname)
+
+    def save(self, *args, **kwargs):
+        update_fields = kwargs.get("update_fields")
+        if update_fields is not None:
+            update_fields = tuple(update_fields)
+            kwargs["update_fields"] = update_fields
+            if not update_fields:
+                return super().save(*args, **kwargs)
+        org_field = self._meta.get_field("organization")
+        if update_fields is None:
+            org_saved = org_field.attname not in self.get_deferred_fields()
+        else:
+            org_saved = (
+                org_field.name in update_fields or org_field.attname in update_fields
+            )
+        state_adding = self._state.adding
+        old_org_id = getattr(self, "_initial_organization_id", models.DEFERRED)
+        result = super().save(*args, **kwargs)
+        if not org_saved:
+            return result
+        new_org_id = getattr(self, org_field.attname)
+        if (
+            not state_adding
+            and old_org_id is not models.DEFERRED
+            and str(old_org_id) != str(new_org_id)
+        ):
+            organization_changed.send(
+                sender=self.__class__,
+                instance=self,
+                old_organization_id=old_org_id,
+                organization_id=new_org_id,
+            )
+        self._initial_organization_id = new_org_id
+        return result
 
 
 class ShareableOrgMixin(OrgMixin):
