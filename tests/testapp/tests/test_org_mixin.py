@@ -1,3 +1,8 @@
+try:
+    from django.core.exceptions import NotUpdated
+except ImportError:
+    from django.db import DatabaseError as NotUpdated
+
 from django.db import models, transaction
 from django.test import TestCase
 
@@ -155,7 +160,7 @@ class TestOrganizationChangedSignal(TestOrganizationMixin, TestCase):
         Book.objects.filter(pk=book.pk).delete()
         book.organization = self.org2
         with catch_signal(organization_changed) as handler:
-            with self.assertRaises(Book.NotUpdated):
+            with self.assertRaises(NotUpdated):
                 book.save(update_fields=["organization"])
         handler.assert_not_called()
         self.assertEqual(book._initial_organization_id, self.org1.pk)
