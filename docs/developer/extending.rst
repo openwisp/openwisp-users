@@ -396,3 +396,50 @@ Remember to use these views in root URL configurations in point 11.
 For more information about Django views, please refer to the `views
 section in the Django documentation
 <https://docs.djangoproject.com/en/5.2/topics/http/views/>`_.
+
+Organization Changed Signal
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Models inheriting from ``OrgMixin`` or ``ShareableOrgMixin`` emit the
+``organization_changed`` signal (from ``openwisp_users.signals``) after a
+successful ``save()`` when the persisted ``organization`` changes. The
+signal is sent synchronously inside the current transaction with:
+
+- ``sender``: the concrete model class (``instance._meta.concrete_model``)
+- ``instance``: the saved model instance
+- ``old_organization_id``: the organization ID before the change
+- ``organization_id``: the organization ID after the change
+
+``OrgMixin`` records the original organization ID in
+``_initial_organization_id`` when an instance is loaded with ``from_db()``
+and updates it on ``refresh_from_db()`` when the organization field is
+refreshed. This lets models or receivers detect changes without extra
+queries and lets models that must reject organization changes compare
+``_initial_organization_id`` with the current value in ``clean()``.
+``update_fields`` (relation name or attname) and deferred organization
+fields are respected, and the snapshot is updated after signal dispatch.
+
+Example receiver:
+
+.. code-block:: python
+
+    from django.dispatch import receiver
+    from openwisp_users.signals import organization_changed
+
+
+    @receiver(organization_changed, sender=MyModel)
+    def handle_organization_changed(
+        sender, instance, old_organization_id, organization_id, **kwargs
+    ):
+        # Update related objects in the same transaction
+        ...
+
+.. note::
+
+    The signal is emitted only by ``save()``. ``QuerySet.update()`` and
+    ``bulk_update()`` bypass model ``save()`` and do not emit it; they can
+    also leave loaded instances with a stale ``_initial_organization_id``
+    until ``refresh_from_db()`` is called. In addition, instances created
+    with an explicit primary key are treated as new by Django
+    (``_state.adding`` is true), so their first ``save()`` performs an
+    ``UPDATE`` without emitting the signal.
