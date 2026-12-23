@@ -142,7 +142,7 @@ class OrgMixin(ValidateOrgMixin, models.Model):
             and str(old_org_id) != str(new_org_id)
         ):
             organization_changed.send(
-                sender=self.__class__,
+                sender=self._meta.concrete_model,
                 instance=self,
                 old_organization_id=old_org_id,
                 organization_id=new_org_id,
