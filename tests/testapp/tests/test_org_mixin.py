@@ -26,111 +26,162 @@ class TestOrganizationChangedSignal(TestOrganizationMixin, TestCase):
             **kwargs,
         )
 
-    def _assert_signal_called(self, handler, instance, old_id, new_id):
+    def _assert_signal_called(self, handler, instance, old_id, new_id, sender=None):
         handler.assert_called_once_with(
             signal=organization_changed,
-            sender=type(instance),
+            sender=sender or type(instance),
             instance=instance,
             old_organization_id=old_id,
             organization_id=new_id,
         )
 
-    def test_from_db_sets_initial_organization_id(self):
-        book = self._create_book()
-        self.assertEqual(book._initial_organization_id, self.org1.pk)
-        loaded = Book.objects.get(pk=book.pk)
-        self.assertEqual(loaded._initial_organization_id, self.org1.pk)
-
-    def test_organization_changed_signal(self):
-        book = self._create_book()
-        with catch_signal(organization_changed) as handler:
-            book.organization = self.org2
-            book.save()
-        self._assert_signal_called(handler, book, self.org1.pk, self.org2.pk)
-        self.assertEqual(book._initial_organization_id, self.org2.pk)
-        book.refresh_from_db()
-        self.assertEqual(book.organization_id, self.org2.pk)
-        self.assertEqual(book._initial_organization_id, self.org2.pk)
-
-    def test_no_signal_for_new_or_unchanged_object(self):
-        with catch_signal(organization_changed) as handler:
+    def test_initial_organization_id_tracking(self):
+        with self.subTest("loaded from database"):
             book = self._create_book()
             self.assertEqual(book._initial_organization_id, self.org1.pk)
-            book.name = "renamed"
-            book.save()
+            loaded = Book.objects.get(pk=book.pk)
+            self.assertEqual(loaded._initial_organization_id, self.org1.pk)
+
+        with self.subTest("refresh_from_db updates snapshot for refreshed fields"):
+            book = self._create_book()
+            Book.objects.filter(pk=book.pk).update(organization=self.org2)
+            with catch_signal(organization_changed) as handler:
+                book.refresh_from_db()
+            handler.assert_not_called()
+            self.assertEqual(book.organization_id, self.org2.pk)
+            self.assertEqual(book._initial_organization_id, self.org2.pk)
+            Book.objects.filter(pk=book.pk).update(organization=self.org1)
+            book.refresh_from_db(fields=["name"])
+            self.assertEqual(book.organization_id, self.org2.pk)
+            self.assertEqual(book._initial_organization_id, self.org2.pk)
+            book.refresh_from_db(fields=["organization"])
+            self.assertEqual(book.organization_id, self.org1.pk)
+            self.assertEqual(book._initial_organization_id, self.org1.pk)
+            Book.objects.filter(pk=book.pk).update(organization=self.org2)
+            book.refresh_from_db(fields=["organization_id"])
+            self.assertEqual(book.organization_id, self.org2.pk)
+            self.assertEqual(book._initial_organization_id, self.org2.pk)
+
+        with self.subTest("deferred organization"):
+            book = self._create_book()
+            deferred = Book.objects.only("name").get(pk=book.pk)
+            self.assertIs(deferred._initial_organization_id, models.DEFERRED)
+            with catch_signal(organization_changed) as handler:
+                deferred.refresh_from_db(fields=["name"])
+            handler.assert_not_called()
+            self.assertIs(deferred._initial_organization_id, models.DEFERRED)
+            self.assertEqual(deferred.organization_id, self.org1.pk)
+            self.assertEqual(deferred._initial_organization_id, self.org1.pk)
+            deferred.organization = self.org2
+            with catch_signal(organization_changed) as handler:
+                deferred.save()
+            self._assert_signal_called(handler, deferred, self.org1.pk, self.org2.pk)
+
+    def test_organization_changed_signal(self):
+        with self.subTest("organization changed"):
+            book = self._create_book()
+            with catch_signal(organization_changed) as handler:
+                book.organization = self.org2
+                book.save()
+            self._assert_signal_called(handler, book, self.org1.pk, self.org2.pk)
+            self.assertEqual(book._initial_organization_id, self.org2.pk)
+            book.refresh_from_db()
+            self.assertEqual(book.organization_id, self.org2.pk)
+            self.assertEqual(book._initial_organization_id, self.org2.pk)
+
+        with self.subTest("new object"):
+            with catch_signal(organization_changed) as handler:
+                book = self._create_book()
+                self.assertEqual(book._initial_organization_id, self.org1.pk)
             handler.assert_not_called()
 
-    def test_shareable_org_mixin(self):
-        template = Template.objects.create(name="template")
-        self.assertIsNone(template._initial_organization_id)
-        with catch_signal(organization_changed) as handler:
-            template.organization = self.org1
-            template.save()
-        self._assert_signal_called(handler, template, None, self.org1.pk)
-        with catch_signal(organization_changed) as handler:
-            template.organization = self.org2
-            template.save()
-        self._assert_signal_called(handler, template, self.org1.pk, self.org2.pk)
-        with catch_signal(organization_changed) as handler:
-            template.organization = None
-            template.save()
-        self._assert_signal_called(handler, template, self.org2.pk, None)
+        with self.subTest("unchanged organization"):
+            book = self._create_book()
+            with catch_signal(organization_changed) as handler:
+                book.name = "renamed"
+                book.save()
+            handler.assert_not_called()
 
-    def test_update_fields_respected(self):
-        book = self._create_book()
-        book.organization = self.org2
-        with catch_signal(organization_changed) as handler:
-            book.save(update_fields=["name"])
-        handler.assert_not_called()
-        self.assertEqual(book._initial_organization_id, self.org1.pk)
-        with catch_signal(organization_changed) as handler:
-            book.save(update_fields=["organization"])
-        self._assert_signal_called(handler, book, self.org1.pk, self.org2.pk)
-        self.assertEqual(book._initial_organization_id, self.org2.pk)
-        book.organization = self.org1
-        with catch_signal(organization_changed) as handler:
-            book.save(update_fields=("organization_id", "name"))
-        self._assert_signal_called(handler, book, self.org2.pk, self.org1.pk)
-        book.organization = self.org2
-        with catch_signal(organization_changed) as handler:
-            book.save(update_fields=[])
-        handler.assert_not_called()
-        self.assertEqual(book._initial_organization_id, self.org1.pk)
+        with self.subTest("ShareableOrgMixin assigns organization"):
+            template = Template.objects.create(name="template")
+            self.assertIsNone(template._initial_organization_id)
+            with catch_signal(organization_changed) as handler:
+                template.organization = self.org1
+                template.save()
+            self._assert_signal_called(handler, template, None, self.org1.pk)
 
-    def test_refresh_from_db_updates_snapshot(self):
-        book = self._create_book()
-        Book.objects.filter(pk=book.pk).update(organization=self.org2)
-        with catch_signal(organization_changed) as handler:
-            book.refresh_from_db()
-        handler.assert_not_called()
-        self.assertEqual(book.organization_id, self.org2.pk)
-        self.assertEqual(book._initial_organization_id, self.org2.pk)
-        Book.objects.filter(pk=book.pk).update(organization=self.org1)
-        book.refresh_from_db(fields=["name"])
-        self.assertEqual(book.organization_id, self.org2.pk)
-        self.assertEqual(book._initial_organization_id, self.org2.pk)
-        book.refresh_from_db(fields=["organization"])
-        self.assertEqual(book.organization_id, self.org1.pk)
-        self.assertEqual(book._initial_organization_id, self.org1.pk)
-        Book.objects.filter(pk=book.pk).update(organization=self.org2)
-        book.refresh_from_db(fields=["organization_id"])
-        self.assertEqual(book.organization_id, self.org2.pk)
-        self.assertEqual(book._initial_organization_id, self.org2.pk)
+        with self.subTest("ShareableOrgMixin changes organization"):
+            template = Template.objects.create(name="template", organization=self.org1)
+            with catch_signal(organization_changed) as handler:
+                template.organization = self.org2
+                template.save()
+            self._assert_signal_called(handler, template, self.org1.pk, self.org2.pk)
 
-    def test_deferred_organization(self):
-        book = self._create_book()
-        deferred = Book.objects.only("name").get(pk=book.pk)
-        self.assertIs(deferred._initial_organization_id, models.DEFERRED)
-        with catch_signal(organization_changed) as handler:
-            deferred.refresh_from_db(fields=["name"])
-        handler.assert_not_called()
-        self.assertIs(deferred._initial_organization_id, models.DEFERRED)
-        self.assertEqual(deferred.organization_id, self.org1.pk)
-        self.assertEqual(deferred._initial_organization_id, self.org1.pk)
-        deferred.organization = self.org2
-        with catch_signal(organization_changed) as handler:
-            deferred.save()
-        self._assert_signal_called(handler, deferred, self.org1.pk, self.org2.pk)
+        with self.subTest("ShareableOrgMixin clears organization"):
+            template = Template.objects.create(name="template", organization=self.org2)
+            with catch_signal(organization_changed) as handler:
+                template.organization = None
+                template.save()
+            self._assert_signal_called(handler, template, self.org2.pk, None)
+
+        with self.subTest("update_fields excludes organization"):
+            book = self._create_book()
+            book.organization = self.org2
+            with catch_signal(organization_changed) as handler:
+                book.save(update_fields=["name"])
+            handler.assert_not_called()
+            self.assertEqual(book._initial_organization_id, self.org1.pk)
+
+        with self.subTest("update_fields with relation name"):
+            book = self._create_book()
+            book.organization = self.org2
+            with catch_signal(organization_changed) as handler:
+                book.save(update_fields=["organization"])
+            self._assert_signal_called(handler, book, self.org1.pk, self.org2.pk)
+            self.assertEqual(book._initial_organization_id, self.org2.pk)
+
+        with self.subTest("update_fields with attname"):
+            book = self._create_book()
+            book.organization = self.org2
+            with catch_signal(organization_changed) as handler:
+                book.save(update_fields=("organization_id", "name"))
+            self._assert_signal_called(handler, book, self.org1.pk, self.org2.pk)
+            self.assertEqual(book._initial_organization_id, self.org2.pk)
+
+        with self.subTest("empty update_fields"):
+            book = self._create_book()
+            book.organization = self.org2
+            with catch_signal(organization_changed) as handler:
+                book.save(update_fields=[])
+            handler.assert_not_called()
+            self.assertEqual(book._initial_organization_id, self.org1.pk)
+
+        with self.subTest("proxy model uses concrete model as sender"):
+
+            class BookProxy(Book):
+                class Meta:
+                    proxy = True
+                    app_label = "testapp"
+
+            book = BookProxy.objects.create(
+                name="book", author="author", organization=self.org1
+            )
+            with catch_signal(organization_changed) as handler:
+                book.organization = self.org2
+                book.save()
+            self._assert_signal_called(
+                handler, book, self.org1.pk, self.org2.pk, sender=Book
+            )
+
+        with self.subTest("failed save"):
+            book = self._create_book()
+            Book.objects.filter(pk=book.pk).delete()
+            book.organization = self.org2
+            with catch_signal(organization_changed) as handler:
+                with self.assertRaises(NotUpdated):
+                    book.save(update_fields=["organization"])
+            handler.assert_not_called()
+            self.assertEqual(book._initial_organization_id, self.org1.pk)
 
     def test_signal_is_emitted_synchronously_in_transaction(self):
         book = self._create_book()
@@ -154,13 +205,3 @@ class TestOrganizationChangedSignal(TestOrganizationMixin, TestCase):
         self.assertEqual(book._initial_organization_id, self.org1.pk)
         book.refresh_from_db()
         self.assertEqual(book.organization_id, self.org1.pk)
-
-    def test_signal_not_sent_when_save_fails(self):
-        book = self._create_book()
-        Book.objects.filter(pk=book.pk).delete()
-        book.organization = self.org2
-        with catch_signal(organization_changed) as handler:
-            with self.assertRaises(NotUpdated):
-                book.save(update_fields=["organization"])
-        handler.assert_not_called()
-        self.assertEqual(book._initial_organization_id, self.org1.pk)
