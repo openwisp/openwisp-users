@@ -12,10 +12,11 @@ from django.urls import reverse
 from django.utils.timezone import localdate, timedelta
 from swapper import load_model
 
-from openwisp_utils.tests import AssertNumQueriesSubTestMixin
+from openwisp_utils.tests import AssertNumQueriesSubTestMixin, catch_signal
 
 from ... import settings as app_settings
 from ...api.serializers import OrganizationUserSerializer
+from ...signals import user_is_active_changed
 from ..utils import TestOrganizationMixin
 
 Organization = load_model("openwisp_users", "Organization")
@@ -991,6 +992,34 @@ class TestUsersApi(
             r = self.client.patch(path, data, content_type="application/json")
         self.assertEqual(r.status_code, 200)
         self.assertEqual(r.data["username"], "changetestuser")
+
+    def test_user_is_active_changed_api(self):
+        user = self._create_user(
+            username="api-active-change",
+            email="api-active-change@example.com",
+            is_active=True,
+        )
+        path = reverse("users:user_detail", args=(user.pk,))
+        with catch_signal(user_is_active_changed) as handler:
+            with self.captureOnCommitCallbacks(execute=True):
+                r = self.client.patch(
+                    path, {"is_active": False}, content_type="application/json"
+                )
+                handler.assert_not_called()
+        self.assertEqual(r.status_code, 200)
+        handler.assert_called_once()
+        self.assertEqual(handler.call_args.kwargs["sender"], User)
+        self.assertEqual(handler.call_args.kwargs["instance"].pk, user.pk)
+        self.assertEqual(handler.call_args.kwargs["is_active"], False)
+        user.refresh_from_db()
+        self.assertEqual(user.is_active, False)
+        with catch_signal(user_is_active_changed) as handler:
+            with self.captureOnCommitCallbacks(execute=True):
+                r = self.client.patch(
+                    path, {"is_active": False}, content_type="application/json"
+                )
+            handler.assert_not_called()
+        self.assertEqual(r.status_code, 200)
 
     def test_remove_org_user_api(self):
         user1 = self._create_user(username="user1", email="user1@email.com")
