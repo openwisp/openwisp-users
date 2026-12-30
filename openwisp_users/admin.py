@@ -331,14 +331,18 @@ class UserAdmin(MultitenantAdminMixin, BaseUserAdmin, BaseAdmin):
     )
     @require_confirmation
     def make_inactive(self, request, queryset):
-        # queryset.update() bypasses model save(), so lock the selected rows,
-        # collect the PKs that will actually transition, and emit the signal
-        # after commit while keeping the update set-based.
+        # queryset.update() bypasses model save(), so lock all selected rows
+        # via a PK subquery (avoiding SELECT DISTINCT ... FOR UPDATE on
+        # PostgreSQL when M2M filters like Groups are active), collect the
+        # transitioning PKs, and emit the signal after commit.
         with transaction.atomic(using=queryset.db):
-            locked_queryset = queryset.select_for_update()
-            transitioning_pks = list(
-                locked_queryset.filter(is_active=True).values_list("pk", flat=True)
+            locked_queryset = (
+                self.model._default_manager.using(queryset.db)
+                .select_for_update()
+                .filter(pk__in=queryset.values("pk"))
             )
+            locked_rows = list(locked_queryset.values_list("pk", "is_active"))
+            transitioning_pks = [pk for pk, is_active in locked_rows if is_active]
             count = locked_queryset.update(is_active=False)
             self.model.emit_user_is_active_changed(
                 transitioning_pks, False, using=queryset.db
@@ -361,16 +365,23 @@ class UserAdmin(MultitenantAdminMixin, BaseUserAdmin, BaseAdmin):
     def make_active(self, request, queryset):
         # Clear past expiration dates before reactivating users.
         today = localdate()
-        # queryset.update() bypasses model save(), so lock the selected rows,
-        # collect the PKs that will actually transition, and emit the signal
-        # after commit while keeping the updates set-based.
+        # queryset.update() bypasses model save(), so lock all selected rows
+        # via a PK subquery (avoiding SELECT DISTINCT ... FOR UPDATE on
+        # PostgreSQL when M2M filters like Groups are active), collect the
+        # transitioning PKs, and emit the signal after commit.
         with transaction.atomic(using=queryset.db):
-            locked_queryset = queryset.select_for_update().filter(is_active=False)
-            transitioning_pks = list(locked_queryset.values_list("pk", flat=True))
-            expired_count = locked_queryset.filter(expiration_date__lt=today).update(
+            locked_queryset = (
+                self.model._default_manager.using(queryset.db)
+                .select_for_update()
+                .filter(pk__in=queryset.values("pk"))
+            )
+            locked_rows = list(locked_queryset.values_list("pk", "is_active"))
+            transitioning_pks = [pk for pk, is_active in locked_rows if not is_active]
+            inactive_queryset = locked_queryset.filter(is_active=False)
+            expired_count = inactive_queryset.filter(expiration_date__lt=today).update(
                 is_active=True, expiration_date=None
             )
-            count = locked_queryset.filter(
+            count = inactive_queryset.filter(
                 Q(expiration_date__isnull=True) | Q(expiration_date__gte=today)
             ).update(is_active=True)
             count += expired_count

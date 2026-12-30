@@ -228,6 +228,7 @@ class AbstractUser(BaseUser):
                 .iterator(chunk_size=1000)
             )
             for user in queryset:
+                user.is_active = is_active
                 user._initial_is_active = is_active
                 user_is_active_changed.send(
                     sender=user.__class__, instance=user, is_active=is_active
