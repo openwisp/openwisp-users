@@ -127,6 +127,28 @@ Usage example:
     >>> user.organizations_owned
     ... ['20135c30-d486-4d68-993f-322b8acb51c4']
 
+Signals
+-------
+
+.. include:: /partials/signals-note.rst
+
+``user_is_active_changed``
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**Path**: ``openwisp_users.signals.user_is_active_changed``
+
+**Arguments**:
+
+- ``sender``: the user model class (returned by
+  ``django.contrib.auth.get_user_model()``, so it also works with a
+  swapped user model)
+- ``instance``: the affected ``User`` instance
+- ``is_active``: the new value of ``is_active`` (``True`` after an
+  activation, ``False`` after a deactivation)
+
+This signal is emitted after the database transaction commits when an
+existing user's ``is_active`` status changes.
+
 .. _usersauthenticationbackend:
 
 ``UsersAuthenticationBackend``

@@ -21,13 +21,18 @@ from freezegun import freeze_time
 from rest_framework.authtoken.models import Token, TokenProxy
 from swapper import load_model
 
-from openwisp_utils.tests import AdminActionPermTestMixin, capture_any_output
+from openwisp_utils.tests import (
+    AdminActionPermTestMixin,
+    capture_any_output,
+    catch_signal,
+)
 
 from .. import settings as app_settings
 from ..admin import OrganizationAdmin, OrganizationOwnerAdmin
 from ..apps import logger as apps_logger
 from ..auth import SESSION_KEY
 from ..multitenancy import MultitenantAdminMixin
+from ..signals import user_is_active_changed
 from .utils import (
     TestMultitenantAdminMixin,
     TestOrganizationMixin,
@@ -1687,6 +1692,171 @@ class TestUsersAdmin(
         user.refresh_from_db()
         self.assertFalse(user.is_active)
         self.assertEqual(response.status_code, 200)
+
+    def test_action_active_emits_user_is_active_changed_for_transitioned_users(self):
+        inactive_user = User.objects.create(
+            username="signal-inactive",
+            password="test",
+            email="signal-inactive@test.com",
+            is_active=False,
+        )
+        expired_user = User.objects.create(
+            username="signal-expired",
+            password="test",
+            email="signal-expired@test.com",
+            is_active=False,
+            expiration_date=localdate() - timedelta(days=1),
+        )
+        already_active_user = User.objects.create(
+            username="signal-already-active",
+            password="test",
+            email="signal-already-active@test.com",
+            is_active=True,
+        )
+        path = reverse(f"admin:{self.app_label}_user_changelist")
+        self.client.force_login(self._get_admin())
+        post_data = {
+            "_selected_action": [
+                inactive_user.pk,
+                expired_user.pk,
+                already_active_user.pk,
+            ],
+            "action": "make_active",
+            "csrfmiddlewaretoken": "test",
+            "confirmation": "Confirm",
+        }
+        with catch_signal(user_is_active_changed) as handler:
+            with self.captureOnCommitCallbacks(execute=True):
+                response = self.client.post(path, post_data, follow=True)
+                handler.assert_not_called()
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(handler.call_count, 2)
+        signaled_pks = {call.kwargs["instance"].pk for call in handler.call_args_list}
+        self.assertEqual(signaled_pks, {inactive_user.pk, expired_user.pk})
+        for call in handler.call_args_list:
+            self.assertEqual(call.kwargs["sender"], User)
+            self.assertEqual(call.kwargs["is_active"], True)
+        inactive_user.refresh_from_db()
+        expired_user.refresh_from_db()
+        already_active_user.refresh_from_db()
+        self.assertEqual(inactive_user.is_active, True)
+        self.assertEqual(expired_user.is_active, True)
+        self.assertEqual(expired_user.expiration_date, None)
+        self.assertEqual(already_active_user.is_active, True)
+        self.assertContains(response, "Successfully activated 2 users")
+
+    def test_action_inactive_emits_user_is_active_changed_for_transitioned_users(self):
+        active_user = User.objects.create(
+            username="signal-to-inactive",
+            password="test",
+            email="signal-to-inactive@test.com",
+            is_active=True,
+        )
+        inactive_user = User.objects.create(
+            username="signal-stays-inactive",
+            password="test",
+            email="signal-stays-inactive@test.com",
+            is_active=False,
+        )
+        path = reverse(f"admin:{self.app_label}_user_changelist")
+        self.client.force_login(self._get_admin())
+        post_data = {
+            "_selected_action": [active_user.pk, inactive_user.pk],
+            "action": "make_inactive",
+            "csrfmiddlewaretoken": "test",
+            "confirmation": "Confirm",
+        }
+        with catch_signal(user_is_active_changed) as handler:
+            with self.captureOnCommitCallbacks(execute=True):
+                response = self.client.post(path, post_data, follow=True)
+                handler.assert_not_called()
+        self.assertEqual(response.status_code, 200)
+        handler.assert_called_once()
+        self.assertEqual(handler.call_args.kwargs["sender"], User)
+        self.assertEqual(handler.call_args.kwargs["instance"].pk, active_user.pk)
+        self.assertEqual(handler.call_args.kwargs["is_active"], False)
+        active_user.refresh_from_db()
+        inactive_user.refresh_from_db()
+        self.assertEqual(active_user.is_active, False)
+        self.assertEqual(inactive_user.is_active, False)
+
+    def test_admin_change_user_emits_user_is_active_changed(self):
+        admin = self._create_admin()
+        self._create_org_user(user=admin)
+        self.client.force_login(admin)
+
+        def change_params(user, active):
+            params = dict(user.__dict__)
+            params.pop("phone_number")
+            params.pop("password", None)
+            params.pop("_password", None)
+            params.pop("last_login")
+            params.pop("password_updated")
+            params.pop("password_based_token")
+            params.pop("expiration_date", None)
+            params = self._additional_params_pop(params)
+            if active:
+                params["is_active"] = "on"
+            else:
+                # An unchecked checkbox is not submitted by the browser.
+                params.pop("is_active", None)
+            params.update(self.add_user_inline_params)
+            params.update(
+                {
+                    "emailaddress_set-TOTAL_FORMS": 1,
+                    "emailaddress_set-INITIAL_FORMS": 1,
+                    "emailaddress_set-0-verified": True,
+                    "emailaddress_set-0-primary": True,
+                    "emailaddress_set-0-id": user.emailaddress_set.first().id,
+                    "emailaddress_set-0-user": user.id,
+                }
+            )
+            params.update(self._get_user_edit_form_inline_params(user, self._get_org()))
+            return params
+
+        with self.subTest("deactivation through the admin change form"):
+            user = self._create_user(
+                username="form-deactivate",
+                email="form-deactivate@test.com",
+                is_active=True,
+            )
+            with catch_signal(user_is_active_changed) as handler:
+                with self.captureOnCommitCallbacks(execute=True):
+                    response = self.client.post(
+                        reverse(f"admin:{self.app_label}_user_change", args=[user.pk]),
+                        change_params(user, active=False),
+                        follow=True,
+                    )
+                    handler.assert_not_called()
+            self.assertNotContains(response, "Please correct the error below.")
+            handler.assert_called_once()
+            self.assertEqual(handler.call_args.kwargs["sender"], User)
+            self.assertEqual(handler.call_args.kwargs["instance"].pk, user.pk)
+            self.assertEqual(handler.call_args.kwargs["is_active"], False)
+            user.refresh_from_db()
+            self.assertEqual(user.is_active, False)
+
+        with self.subTest("activation through the admin change form"):
+            user = self._create_user(
+                username="form-activate",
+                email="form-activate@test.com",
+                is_active=False,
+            )
+            with catch_signal(user_is_active_changed) as handler:
+                with self.captureOnCommitCallbacks(execute=True):
+                    response = self.client.post(
+                        reverse(f"admin:{self.app_label}_user_change", args=[user.pk]),
+                        change_params(user, active=True),
+                        follow=True,
+                    )
+                    handler.assert_not_called()
+            self.assertNotContains(response, "Please correct the error below.")
+            handler.assert_called_once()
+            self.assertEqual(handler.call_args.kwargs["sender"], User)
+            self.assertEqual(handler.call_args.kwargs["instance"].pk, user.pk)
+            self.assertEqual(handler.call_args.kwargs["is_active"], True)
+            user.refresh_from_db()
+            self.assertEqual(user.is_active, True)
 
     def test_action_inactive_perms(self):
         org = self._get_org()

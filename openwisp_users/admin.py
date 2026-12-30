@@ -15,6 +15,7 @@ from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
 from django.contrib.auth.forms import UserChangeForm as BaseUserChangeForm
 from django.contrib.auth.forms import UserCreationForm as BaseUserCreationForm
 from django.core.exceptions import PermissionDenied, ValidationError
+from django.db import transaction
 from django.db.models import OuterRef, Q, Subquery
 from django.forms.models import BaseInlineFormSet
 from django.http import HttpResponseRedirect
@@ -330,8 +331,22 @@ class UserAdmin(MultitenantAdminMixin, BaseUserAdmin, BaseAdmin):
     )
     @require_confirmation
     def make_inactive(self, request, queryset):
-        queryset.update(is_active=False)
-        count = queryset.count()
+        # queryset.update() bypasses model save(), so lock all selected rows
+        # via a PK subquery (avoiding SELECT DISTINCT ... FOR UPDATE on
+        # PostgreSQL when M2M filters like Groups are active), collect the
+        # transitioning PKs, and emit the signal after commit.
+        with transaction.atomic(using=queryset.db):
+            locked_queryset = (
+                self.model._default_manager.using(queryset.db)
+                .select_for_update()
+                .filter(pk__in=queryset.values("pk"))
+            )
+            locked_rows = list(locked_queryset.values_list("pk", "is_active"))
+            transitioning_pks = [pk for pk, is_active in locked_rows if is_active]
+            count = locked_queryset.update(is_active=False)
+            self.model.emit_user_is_active_changed(
+                transitioning_pks, False, using=queryset.db
+            )
         if count:
             self.message_user(
                 request,
@@ -350,14 +365,29 @@ class UserAdmin(MultitenantAdminMixin, BaseUserAdmin, BaseAdmin):
     def make_active(self, request, queryset):
         # Clear past expiration dates before reactivating users.
         today = localdate()
-        queryset = queryset.filter(is_active=False)
-        expired_count = queryset.filter(expiration_date__lt=today).update(
-            is_active=True, expiration_date=None
-        )
-        count = queryset.filter(
-            Q(expiration_date__isnull=True) | Q(expiration_date__gte=today)
-        ).update(is_active=True)
-        count += expired_count
+        # queryset.update() bypasses model save(), so lock all selected rows
+        # via a PK subquery (avoiding SELECT DISTINCT ... FOR UPDATE on
+        # PostgreSQL when M2M filters like Groups are active), collect the
+        # transitioning PKs, and emit the signal after commit.
+        with transaction.atomic(using=queryset.db):
+            locked_queryset = (
+                self.model._default_manager.using(queryset.db)
+                .select_for_update()
+                .filter(pk__in=queryset.values("pk"))
+            )
+            locked_rows = list(locked_queryset.values_list("pk", "is_active"))
+            transitioning_pks = [pk for pk, is_active in locked_rows if not is_active]
+            inactive_queryset = locked_queryset.filter(is_active=False)
+            expired_count = inactive_queryset.filter(expiration_date__lt=today).update(
+                is_active=True, expiration_date=None
+            )
+            count = inactive_queryset.filter(
+                Q(expiration_date__isnull=True) | Q(expiration_date__gte=today)
+            ).update(is_active=True)
+            count += expired_count
+            self.model.emit_user_is_active_changed(
+                transitioning_pks, True, using=queryset.db
+            )
         if count:
             message = _("Successfully activated %(count)d %(model_name)s") % {
                 "count": count,

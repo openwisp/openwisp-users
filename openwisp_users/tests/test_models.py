@@ -17,6 +17,7 @@ from swapper import load_model
 from openwisp_utils.tests import catch_signal
 
 from .. import settings as app_settings
+from ..signals import user_is_active_changed
 from ..tasks import (
     deactivate_expired_users,
     expiration_reminder_email,
@@ -769,6 +770,295 @@ class TestUsers(TestOrganizationMixin, TestCase):
             handler.call_args[1]["update_fields"],
             frozenset({"is_active"}),
         )
+
+    def test_user_is_active_changed_on_activation_and_deactivation(self):
+        user = self._create_user(
+            username="active-change",
+            email="active-change@example.com",
+            is_active=True,
+        )
+        with catch_signal(user_is_active_changed) as handler:
+            with self.captureOnCommitCallbacks(execute=True):
+                user.is_active = False
+                user.save()
+                handler.assert_not_called()
+        handler.assert_called_once()
+        self.assertEqual(handler.call_args.kwargs["sender"], User)
+        self.assertEqual(handler.call_args.kwargs["instance"].pk, user.pk)
+        self.assertEqual(handler.call_args.kwargs["is_active"], False)
+        user.refresh_from_db()
+        self.assertEqual(user.is_active, False)
+        with catch_signal(user_is_active_changed) as handler:
+            with self.captureOnCommitCallbacks(execute=True):
+                user.is_active = True
+                user.save()
+                handler.assert_not_called()
+        handler.assert_called_once()
+        self.assertEqual(handler.call_args.kwargs["sender"], User)
+        self.assertEqual(handler.call_args.kwargs["instance"].pk, user.pk)
+        self.assertEqual(handler.call_args.kwargs["is_active"], True)
+
+    def test_user_is_active_changed_not_emitted_on_creation(self):
+        with self.subTest("creation as active"):
+            with catch_signal(user_is_active_changed) as handler:
+                with self.captureOnCommitCallbacks(execute=True):
+                    self._create_user(
+                        username="created-active",
+                        email="created-active@example.com",
+                        is_active=True,
+                    )
+            handler.assert_not_called()
+
+        with self.subTest("creation as inactive"):
+            with catch_signal(user_is_active_changed) as handler:
+                with self.captureOnCommitCallbacks(execute=True):
+                    self._create_user(
+                        username="created-inactive",
+                        email="created-inactive@example.com",
+                        is_active=False,
+                    )
+            handler.assert_not_called()
+
+    def test_user_is_active_changed_not_emitted_when_unchanged(self):
+        user = self._create_user(
+            username="unchanged-active",
+            email="unchanged-active@example.com",
+            is_active=True,
+        )
+        with catch_signal(user_is_active_changed) as handler:
+            with self.captureOnCommitCallbacks(execute=True):
+                user.save()
+                user.first_name = "Changed"
+                user.save()
+                user.save(update_fields=["first_name"])
+            handler.assert_not_called()
+        user.refresh_from_db()
+        self.assertEqual(user.is_active, True)
+        self.assertEqual(user.first_name, "Changed")
+
+    def test_user_is_active_changed_partial_save_excluding_is_active(self):
+        user = self._create_user(
+            username="partial-active",
+            email="partial-active@example.com",
+            is_active=True,
+        )
+        user.is_active = False
+        user.first_name = "Partial"
+        with catch_signal(user_is_active_changed) as handler:
+            with self.captureOnCommitCallbacks(execute=True):
+                user.save(update_fields=["first_name"])
+            handler.assert_not_called()
+        self.assertEqual(
+            User.objects.get(pk=user.pk).is_active,
+            True,
+            "is_active must not be persisted by a save that excludes it",
+        )
+        with catch_signal(user_is_active_changed) as handler:
+            with self.captureOnCommitCallbacks(execute=True):
+                user.save(update_fields=["is_active"])
+        handler.assert_called_once()
+        self.assertEqual(handler.call_args.kwargs["is_active"], False)
+        self.assertEqual(User.objects.get(pk=user.pk).is_active, False)
+
+    def test_user_is_active_changed_multiple_transitions_same_transaction(self):
+        with self.subTest("repeated saves to same value emit once"):
+            user = self._create_user(
+                username="multi-same",
+                email="multi-same@example.com",
+                is_active=True,
+            )
+            with catch_signal(user_is_active_changed) as handler:
+                with self.captureOnCommitCallbacks(execute=True):
+                    user.is_active = False
+                    user.save(update_fields=["is_active"])
+                    user.save(update_fields=["is_active"])
+                    handler.assert_not_called()
+            handler.assert_called_once()
+            self.assertEqual(handler.call_args.kwargs["instance"].pk, user.pk)
+            self.assertEqual(handler.call_args.kwargs["is_active"], False)
+
+        with self.subTest("reverting to initial value before commit emits nothing"):
+            user = self._create_user(
+                username="multi-revert",
+                email="multi-revert@example.com",
+                is_active=True,
+            )
+            with catch_signal(user_is_active_changed) as handler:
+                with self.captureOnCommitCallbacks(execute=True):
+                    user.is_active = False
+                    user.save(update_fields=["is_active"])
+                    user.is_active = True
+                    user.save(update_fields=["is_active"])
+                handler.assert_not_called()
+
+        with self.subTest("net change after multiple flips emits once"):
+            user = self._create_user(
+                username="multi-flip",
+                email="multi-flip@example.com",
+                is_active=True,
+            )
+            with catch_signal(user_is_active_changed) as handler:
+                with self.captureOnCommitCallbacks(execute=True):
+                    user.is_active = False
+                    user.save(update_fields=["is_active"])
+                    user.is_active = True
+                    user.save(update_fields=["is_active"])
+                    user.is_active = False
+                    user.save(update_fields=["is_active"])
+                    handler.assert_not_called()
+            handler.assert_called_once()
+            self.assertEqual(handler.call_args.kwargs["instance"].pk, user.pk)
+            self.assertEqual(handler.call_args.kwargs["is_active"], False)
+
+    def test_user_is_active_changed_suppressed_after_rollback(self):
+        user = self._create_user(
+            username="rollback-active",
+            email="rollback-active@example.com",
+            is_active=True,
+        )
+        with catch_signal(user_is_active_changed) as handler:
+            with self.captureOnCommitCallbacks(execute=True):
+                with self.assertRaises(RuntimeError):
+                    with transaction.atomic():
+                        user.is_active = False
+                        user.save(update_fields=["is_active"])
+                        raise RuntimeError("rollback")
+            handler.assert_not_called()
+        self.assertEqual(User.objects.get(pk=user.pk).is_active, True)
+        # Retrying on the same instance after rollback must still emit once.
+        with catch_signal(user_is_active_changed) as handler:
+            with self.captureOnCommitCallbacks(execute=True):
+                user.save(update_fields=["is_active"])
+        handler.assert_called_once()
+        self.assertEqual(handler.call_args.kwargs["instance"].pk, user.pk)
+        self.assertEqual(handler.call_args.kwargs["is_active"], False)
+        self.assertEqual(User.objects.get(pk=user.pk).is_active, False)
+
+    def test_user_is_active_changed_with_deferred_is_active(self):
+        transitioning_user = self._create_user(
+            username="deferred-transition",
+            email="deferred-transition@example.com",
+            is_active=True,
+        )
+        deferred_user = User.objects.only("username").get(pk=transitioning_user.pk)
+        self.assertIn("is_active", deferred_user.get_deferred_fields())
+        with catch_signal(user_is_active_changed) as handler:
+            with self.captureOnCommitCallbacks(execute=True):
+                deferred_user.is_active = False
+                deferred_user.save(update_fields=["is_active"])
+        handler.assert_called_once()
+        self.assertEqual(handler.call_args.kwargs["is_active"], False)
+        self.assertEqual(User.objects.get(pk=transitioning_user.pk).is_active, False)
+
+        unrelated_user = self._create_user(
+            username="deferred-unrelated",
+            email="deferred-unrelated@example.com",
+            is_active=True,
+        )
+        deferred_user = User.objects.only("username").get(pk=unrelated_user.pk)
+        with catch_signal(user_is_active_changed) as handler:
+            with self.captureOnCommitCallbacks(execute=True):
+                deferred_user.username = "deferred-renamed"
+                deferred_user.save(update_fields=["username"])
+            handler.assert_not_called()
+        self.assertEqual(User.objects.get(pk=unrelated_user.pk).is_active, True)
+
+        repeated_user = self._create_user(
+            username="deferred-repeated",
+            email="deferred-repeated@example.com",
+            is_active=True,
+        )
+        deferred_user = User.objects.only("username").get(pk=repeated_user.pk)
+        with catch_signal(user_is_active_changed) as handler:
+            with self.captureOnCommitCallbacks(execute=True):
+                deferred_user.is_active = False
+                deferred_user.save(update_fields=["is_active"])
+                deferred_user.save(update_fields=["is_active"])
+        handler.assert_called_once()
+        self.assertEqual(handler.call_args.kwargs["is_active"], False)
+        self.assertEqual(User.objects.get(pk=repeated_user.pk).is_active, False)
+
+    def test_user_is_active_changed_after_refresh_from_db(self):
+        user = self._create_user(
+            username="refresh-active",
+            email="refresh-active@example.com",
+            is_active=True,
+        )
+        # Simulate another process deactivating the user.
+        User.objects.filter(pk=user.pk).update(is_active=False)
+        user.refresh_from_db()
+        self.assertEqual(user.is_active, False)
+        with catch_signal(user_is_active_changed) as handler:
+            with self.captureOnCommitCallbacks(execute=True):
+                user.save(update_fields=["is_active"])
+            handler.assert_not_called()
+        with catch_signal(user_is_active_changed) as handler:
+            with self.captureOnCommitCallbacks(execute=True):
+                user.is_active = True
+                user.save(update_fields=["is_active"])
+        handler.assert_called_once()
+        self.assertEqual(handler.call_args.kwargs["is_active"], True)
+
+    def test_user_is_active_changed_refresh_discards_pending_change(self):
+        user = self._create_user(
+            username="refresh-pending",
+            email="refresh-pending@example.com",
+            is_active=True,
+        )
+        user.is_active = False
+        user.refresh_from_db(fields=["is_active"])
+        self.assertEqual(user.is_active, True)
+        with catch_signal(user_is_active_changed) as handler:
+            with self.captureOnCommitCallbacks(execute=True):
+                user.save()
+            handler.assert_not_called()
+
+    def test_user_is_active_changed_refresh_after_save_preserves_signal(self):
+        user = self._create_user(
+            username="refresh-after-save",
+            email="refresh-after-save@example.com",
+            is_active=True,
+        )
+        with catch_signal(user_is_active_changed) as handler:
+            with self.captureOnCommitCallbacks(execute=True):
+                user.is_active = False
+                user.save(update_fields=["is_active"])
+                user.refresh_from_db(fields=["is_active"])
+                handler.assert_not_called()
+        handler.assert_called_once()
+        self.assertEqual(handler.call_args.kwargs["instance"].pk, user.pk)
+        self.assertEqual(handler.call_args.kwargs["is_active"], False)
+
+    def test_user_save_without_is_active_change_does_not_query_previous_value(self):
+        user = self._create_user(
+            username="query-count",
+            email="query-count@example.com",
+            is_active=True,
+        )
+        user.first_name = "No Extra Query"
+        with self.assertNumQueries(1):
+            user.save(update_fields=["first_name"])
+        with self.assertNumQueries(1):
+            user.save()
+
+    def test_deactivate_expired_users_emits_user_is_active_changed_signal(self):
+        with freeze_time(localtime() - timedelta(days=5)):
+            expired_user = self._create_user(
+                username="expired-changed",
+                email="expired-changed@example.com",
+                is_active=True,
+                expiration_date=localdate(),
+            )
+        with catch_signal(user_is_active_changed) as handler:
+            with self.captureOnCommitCallbacks(execute=True):
+                deactivate_expired_users()
+                handler.assert_not_called()
+        handler.assert_called_once()
+        self.assertEqual(handler.call_args.kwargs["sender"], User)
+        self.assertEqual(handler.call_args.kwargs["instance"].pk, expired_user.pk)
+        self.assertEqual(handler.call_args.kwargs["is_active"], False)
+        expired_user.refresh_from_db()
+        self.assertEqual(expired_user.is_active, False)
 
     def test_deactivate_expired_users_sends_email(self):
         with freeze_time(localtime() - timedelta(days=5)):

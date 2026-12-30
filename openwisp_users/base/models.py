@@ -22,6 +22,7 @@ from swapper import load_model
 from openwisp_utils.admin_theme.email import send_email
 
 from .. import settings as app_settings
+from ..signals import user_is_active_changed
 from ..utils import throttle_email_batch
 
 logger = logging.getLogger(__name__)
@@ -114,6 +115,126 @@ class AbstractUser(BaseUser):
                 name="user_active_expiry_idx",
             ),
         ]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # Track the loaded is_active value so saves can detect a transition
+        # without querying the database. Deferred instances keep None as a
+        # marker for "unknown"; see _get_db_is_active.
+        # _initial_is_active is updated only after the transaction commits so
+        # a rolled-back save does not hide a subsequent retry on the same
+        # instance.
+        self._initial_is_active = self._loaded_is_active()
+        self._send_is_active_changed = False
+
+    def refresh_from_db(self, using=None, fields=None, from_queryset=None):
+        super().refresh_from_db(using=using, fields=fields, from_queryset=from_queryset)
+        if (
+            fields is None or "is_active" in fields
+        ) and not self._send_is_active_changed:
+            self._initial_is_active = self._loaded_is_active()
+            self.__dict__.pop("_pending_is_active", None)
+
+    def save(
+        self, force_insert=False, force_update=False, using=None, update_fields=None
+    ):
+        created = self._state.adding
+        db = using or self._state.db
+        if update_fields is not None:
+            update_fields = frozenset(update_fields)
+        persists_is_active = update_fields is None or "is_active" in update_fields
+        previous_is_active = getattr(self, "_initial_is_active", None)
+        if not created and persists_is_active and previous_is_active is None:
+            # is_active was deferred when this instance was loaded, so its
+            # previous value is unknown. Fetch it now, before saving. This
+            # extra query only happens in this case, not on ordinary saves
+            # of fully loaded users.
+            previous_is_active = self._get_db_is_active(using=db)
+            self._initial_is_active = previous_is_active
+        super().save(
+            force_insert=force_insert,
+            force_update=force_update,
+            using=using,
+            update_fields=update_fields,
+        )
+        if created:
+            self._initial_is_active = self._loaded_is_active()
+            return
+        if not persists_is_active:
+            # The database value did not change, so keep tracking it as the
+            # previous value. A later save that persists is_active can then
+            # still detect the transition.
+            return
+        new_is_active = bool(self.is_active)
+        # A post_save receiver may have saved this instance and already emitted.
+        baseline = self._initial_is_active
+        if baseline is None:
+            baseline = previous_is_active
+        if baseline is not None and new_is_active != baseline:
+            self._send_is_active_changed = True
+            self._pending_is_active = new_is_active
+            # Register on each qualifying save so a retry after a rolled-back
+            # transaction still schedules a callback. _emit_is_active_changed
+            # resets the flag on first execution so only one signal is sent.
+            transaction.on_commit(self._emit_is_active_changed, using=db)
+        else:
+            self._send_is_active_changed = False
+            self.__dict__.pop("_pending_is_active", None)
+
+    def _emit_is_active_changed(self):
+        if not self._send_is_active_changed:
+            return
+        is_active = self._pending_is_active
+        self._send_is_active_changed = False
+        self.__dict__.pop("_pending_is_active", None)
+        self._initial_is_active = is_active
+        user_is_active_changed.send(
+            sender=self.__class__,
+            instance=self,
+            is_active=is_active,
+        )
+
+    def _loaded_is_active(self):
+        if "is_active" in self.get_deferred_fields():
+            return None
+        return bool(self.is_active)
+
+    def _get_db_is_active(self, using=None):
+        try:
+            user = (
+                self._meta.model.objects.using(using).only("is_active").get(pk=self.pk)
+            )
+        except self._meta.model.DoesNotExist:
+            return None
+        return bool(user.is_active)
+
+    @classmethod
+    def emit_user_is_active_changed(cls, user_pks, is_active, using=None):
+        """
+        Schedule ``user_is_active_changed`` for after the transaction commits.
+
+        ``user_pks`` is a collection of primary keys so bulk operations do not
+        retain full model instances in memory until commit. ``using`` selects
+        the database whose transaction the callback waits for.
+        """
+        user_pks = list(user_pks)
+        if not user_pks:
+            return
+
+        def _dispatch():
+            queryset = (
+                cls.objects.using(using)
+                .filter(pk__in=user_pks)
+                .iterator(chunk_size=1000)
+            )
+            for user in queryset:
+                user.is_active = is_active
+                user._initial_is_active = is_active
+                user_is_active_changed.send(
+                    sender=user.__class__, instance=user, is_active=is_active
+                )
+
+        transaction.on_commit(_dispatch, using=using)
 
     @staticmethod
     def _get_pk(obj):
@@ -305,7 +426,7 @@ class AbstractUser(BaseUser):
                     is_active=True,
                     expiration_date__lt=expiry_date,
                 )
-                .only("id")
+                .only("id", "is_active")
                 .select_for_update()
             )
             for user in users_to_deactivate.iterator():
