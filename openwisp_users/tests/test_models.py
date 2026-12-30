@@ -963,6 +963,21 @@ class TestUsers(TestOrganizationMixin, TestCase):
             handler.assert_not_called()
         self.assertEqual(User.objects.get(pk=unrelated_user.pk).is_active, True)
 
+        repeated_user = self._create_user(
+            username="deferred-repeated",
+            email="deferred-repeated@example.com",
+            is_active=True,
+        )
+        deferred_user = User.objects.only("username").get(pk=repeated_user.pk)
+        with catch_signal(user_is_active_changed) as handler:
+            with self.captureOnCommitCallbacks(execute=True):
+                deferred_user.is_active = False
+                deferred_user.save(update_fields=["is_active"])
+                deferred_user.save(update_fields=["is_active"])
+        handler.assert_called_once()
+        self.assertEqual(handler.call_args.kwargs["is_active"], False)
+        self.assertEqual(User.objects.get(pk=repeated_user.pk).is_active, False)
+
     def test_user_is_active_changed_after_refresh_from_db(self):
         user = self._create_user(
             username="refresh-active",
@@ -997,6 +1012,22 @@ class TestUsers(TestOrganizationMixin, TestCase):
             with self.captureOnCommitCallbacks(execute=True):
                 user.save()
             handler.assert_not_called()
+
+    def test_user_is_active_changed_refresh_after_save_preserves_signal(self):
+        user = self._create_user(
+            username="refresh-after-save",
+            email="refresh-after-save@example.com",
+            is_active=True,
+        )
+        with catch_signal(user_is_active_changed) as handler:
+            with self.captureOnCommitCallbacks(execute=True):
+                user.is_active = False
+                user.save(update_fields=["is_active"])
+                user.refresh_from_db(fields=["is_active"])
+                handler.assert_not_called()
+        handler.assert_called_once()
+        self.assertEqual(handler.call_args.kwargs["instance"].pk, user.pk)
+        self.assertEqual(handler.call_args.kwargs["is_active"], False)
 
     def test_user_save_without_is_active_change_does_not_query_previous_value(self):
         user = self._create_user(

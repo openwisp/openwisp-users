@@ -15,6 +15,7 @@ from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
 from django.contrib.auth.forms import UserChangeForm as BaseUserChangeForm
 from django.contrib.auth.forms import UserCreationForm as BaseUserCreationForm
 from django.core.exceptions import PermissionDenied, ValidationError
+from django.db import transaction
 from django.db.models import OuterRef, Q, Subquery
 from django.forms.models import BaseInlineFormSet
 from django.http import HttpResponseRedirect
@@ -330,19 +331,18 @@ class UserAdmin(MultitenantAdminMixin, BaseUserAdmin, BaseAdmin):
     )
     @require_confirmation
     def make_inactive(self, request, queryset):
-        # queryset.update() bypasses model save(), so collect the users that
-        # will actually transition and emit the signal for them explicitly.
-        # The update itself stays set-based, as before.
-        transitioning_users = list(
-            queryset.filter(is_active=True).iterator(chunk_size=1000)
-        )
-        queryset.update(is_active=False)
-        count = queryset.count()
-        for user in transitioning_users:
-            user.is_active = False
-        self.model.emit_user_is_active_changed(
-            transitioning_users, False, using=queryset.db
-        )
+        # queryset.update() bypasses model save(), so lock the selected rows,
+        # collect the PKs that will actually transition, and emit the signal
+        # after commit while keeping the update set-based.
+        with transaction.atomic(using=queryset.db):
+            locked_queryset = queryset.select_for_update()
+            transitioning_pks = list(
+                locked_queryset.filter(is_active=True).values_list("pk", flat=True)
+            )
+            count = locked_queryset.update(is_active=False)
+            self.model.emit_user_is_active_changed(
+                transitioning_pks, False, using=queryset.db
+            )
         if count:
             self.message_user(
                 request,
@@ -361,25 +361,22 @@ class UserAdmin(MultitenantAdminMixin, BaseUserAdmin, BaseAdmin):
     def make_active(self, request, queryset):
         # Clear past expiration dates before reactivating users.
         today = localdate()
-        queryset = queryset.filter(is_active=False)
-        # queryset.update() bypasses model save(), so collect the users that
-        # will actually transition and emit the signal for them explicitly.
-        # The updates themselves stay set-based, as before.
-        transitioning_users = list(queryset.iterator(chunk_size=1000))
-        expired_count = queryset.filter(expiration_date__lt=today).update(
-            is_active=True, expiration_date=None
-        )
-        count = queryset.filter(
-            Q(expiration_date__isnull=True) | Q(expiration_date__gte=today)
-        ).update(is_active=True)
-        count += expired_count
-        for user in transitioning_users:
-            if user.expiration_date and user.expiration_date < today:
-                user.expiration_date = None
-            user.is_active = True
-        self.model.emit_user_is_active_changed(
-            transitioning_users, True, using=queryset.db
-        )
+        # queryset.update() bypasses model save(), so lock the selected rows,
+        # collect the PKs that will actually transition, and emit the signal
+        # after commit while keeping the updates set-based.
+        with transaction.atomic(using=queryset.db):
+            locked_queryset = queryset.select_for_update().filter(is_active=False)
+            transitioning_pks = list(locked_queryset.values_list("pk", flat=True))
+            expired_count = locked_queryset.filter(expiration_date__lt=today).update(
+                is_active=True, expiration_date=None
+            )
+            count = locked_queryset.filter(
+                Q(expiration_date__isnull=True) | Q(expiration_date__gte=today)
+            ).update(is_active=True)
+            count += expired_count
+            self.model.emit_user_is_active_changed(
+                transitioning_pks, True, using=queryset.db
+            )
         if count:
             message = _("Successfully activated %(count)d %(model_name)s") % {
                 "count": count,

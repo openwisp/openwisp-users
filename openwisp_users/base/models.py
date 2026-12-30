@@ -129,9 +129,10 @@ class AbstractUser(BaseUser):
 
     def refresh_from_db(self, using=None, fields=None, from_queryset=None):
         super().refresh_from_db(using=using, fields=fields, from_queryset=from_queryset)
-        if fields is None or "is_active" in fields:
+        if (
+            fields is None or "is_active" in fields
+        ) and not self._send_is_active_changed:
             self._initial_is_active = self._loaded_is_active()
-            self._send_is_active_changed = False
             self.__dict__.pop("_pending_is_active", None)
 
     def save(
@@ -149,6 +150,7 @@ class AbstractUser(BaseUser):
             # extra query only happens in this case, not on ordinary saves
             # of fully loaded users.
             previous_is_active = self._get_db_is_active(using=db)
+            self._initial_is_active = previous_is_active
         super().save(
             force_insert=force_insert,
             force_update=force_update,
@@ -164,7 +166,11 @@ class AbstractUser(BaseUser):
             # still detect the transition.
             return
         new_is_active = bool(self.is_active)
-        if previous_is_active is not None and new_is_active != previous_is_active:
+        # A post_save receiver may have saved this instance and already emitted.
+        baseline = self._initial_is_active
+        if baseline is None:
+            baseline = previous_is_active
+        if baseline is not None and new_is_active != baseline:
             self._send_is_active_changed = True
             self._pending_is_active = new_is_active
             # Register on each qualifying save so a retry after a rolled-back
@@ -203,21 +209,31 @@ class AbstractUser(BaseUser):
         return bool(user.is_active)
 
     @classmethod
-    def emit_user_is_active_changed(cls, users, is_active, using=None):
+    def emit_user_is_active_changed(cls, user_pks, is_active, using=None):
         """
         Schedule ``user_is_active_changed`` for after the transaction commits.
 
-        ``using`` selects the database whose transaction the callbacks wait for.
-        The new value is captured now, so several transitions made in the same
-        transaction each emit with their own value, in order.
+        ``user_pks`` is a collection of primary keys so bulk operations do not
+        retain full model instances in memory until commit. ``using`` selects
+        the database whose transaction the callback waits for.
         """
-        for user in users:
-            transaction.on_commit(
-                lambda user=user, is_active=is_active: user_is_active_changed.send(
-                    sender=user.__class__, instance=user, is_active=is_active
-                ),
-                using=using,
+        user_pks = list(user_pks)
+        if not user_pks:
+            return
+
+        def _dispatch():
+            queryset = (
+                cls.objects.using(using)
+                .filter(pk__in=user_pks)
+                .iterator(chunk_size=1000)
             )
+            for user in queryset:
+                user._initial_is_active = is_active
+                user_is_active_changed.send(
+                    sender=user.__class__, instance=user, is_active=is_active
+                )
+
+        transaction.on_commit(_dispatch, using=using)
 
     @staticmethod
     def _get_pk(obj):
