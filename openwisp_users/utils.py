@@ -2,6 +2,8 @@ import random
 from time import sleep
 
 from django.conf import settings
+from django.core.exceptions import FieldDoesNotExist
+from swapper import load_model
 
 if "reversion" in settings.INSTALLED_APPS:  # pragma: no cover
     from reversion.admin import VersionAdmin as BaseModelAdmin
@@ -84,3 +86,16 @@ def throttle_email_batch(email_count):
     """
     if email_count and email_count % 10 == 0:
         sleep(random.randint(1, 2))
+
+
+def organization_path_is_valid(model, path):
+    """Check that a forward relation path ends at the organization model."""
+    for part in path.split("__"):
+        try:
+            field = model._meta.get_field(part)
+        except FieldDoesNotExist:
+            return False
+        if not (field.concrete and (field.many_to_one or field.one_to_one)):
+            return False
+        model = field.related_model
+    return model == load_model("openwisp_users", "Organization")

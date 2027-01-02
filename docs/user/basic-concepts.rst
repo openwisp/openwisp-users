@@ -162,6 +162,37 @@ instance of the platform.
     `django-organizations
     <https://github.com/bennylope/django-organizations>`_ third-party app.
 
+.. _users_disabled_organization:
+
+Disabled Organization
+---------------------
+
+A disabled organization is an organization whose **Is active** flag is
+unchecked. Disabling an organization restricts access to its resources
+without deleting its users, memberships or other data.
+
+Superusers and organization managers with permission to change the
+organization can disable it through the admin interface or the REST API.
+
+While an organization is disabled:
+
+- Organization managers lose access to the organization and its data.
+- Superusers can still view and delete its data, but cannot modify it.
+- New objects cannot be created for the organization.
+- The organization cannot be selected when creating or editing objects,
+  but remains available in admin list filters for superusers.
+- Superusers can remove the organization owner or delete the organization
+  itself. Only the **Is active** field of the organization can be changed.
+
+**Only superusers can re-enable a disabled organization.** Organization
+managers regain access once the organization is re-enabled.
+
+.. note::
+
+    You must re-enable the organization before changing its other fields
+    or assigning an owner. This requires two separate updates in both the
+    admin interface and the REST API.
+
 Organization Membership and Roles
 ---------------------------------
 

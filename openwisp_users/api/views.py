@@ -140,9 +140,9 @@ class BaseOrganizationView(ProtectedAPIMixin):
             return Organization.objects.order_by("-created")
         if user.is_anonymous:
             return
-        return Organization.objects.filter(pk__in=user.organizations_managed).order_by(
-            "-created"
-        )
+        return Organization.objects.filter(
+            pk__in=user.organizations_managed, is_active=True
+        ).order_by("-created")
 
 
 class OrganizationListCreateView(BaseOrganizationView, ListCreateAPIView):
@@ -162,15 +162,13 @@ class BaseUserView(ProtectedAPIMixin):
             return User.objects.order_by("-date_joined")
 
         if not user.is_superuser and not user.is_anonymous:
-            org_users = OrganizationUser.objects.filter(user=user).select_related(
-                "organization"
-            )
+            org_users = OrganizationUser.objects.filter(
+                user=user, is_admin=True, organization__is_active=True
+            ).select_related("organization")
             qs = User.objects.none()
             for org_user in org_users:
-                if org_user.is_admin:
-                    qs = qs | org_user.organization.users.all().distinct()
-            qs = qs.filter(is_superuser=False)
-            return qs.order_by("-date_joined")
+                qs = qs | org_user.organization.users.all().distinct()
+            return qs.filter(is_superuser=False).order_by("-date_joined")
 
 
 class UsersListCreateView(BaseUserView, ListCreateAPIView):

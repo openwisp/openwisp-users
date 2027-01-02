@@ -311,3 +311,36 @@ Add the validator to the ``AUTH_PASSWORD_VALIDATORS`` Django setting:
             "NAME": "openwisp_users.password_validation.PasswordReuseValidator",
         },
     ]
+
+Signals
+-------
+
+.. include:: /partials/signals-note.rst
+
+``organization_disabled``
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**Path**: ``openwisp_users.signals.organization_disabled``
+
+**Arguments**:
+
+- ``instance``: the organization instance that was disabled
+
+Emitted when an existing organization is disabled (``is_active`` changes
+from ``True`` to ``False``), after the database transaction is committed.
+
+This signal is not emitted when an organization is created.
+
+``organization_enabled``
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+**Path**: ``openwisp_users.signals.organization_enabled``
+
+**Arguments**:
+
+- ``instance``: the organization instance that was enabled
+
+Emitted when an existing organization is re-enabled (``is_active`` changes
+from ``False`` to ``True``), after the database transaction is committed.
+
+This signal is not emitted when an organization is created.

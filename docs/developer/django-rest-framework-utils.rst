@@ -131,6 +131,67 @@ organization managers or owners to view shared objects in read-only mode.
 
 Standard users will not be able to view or list shared objects.
 
+``DisabledOrgReadOnly``
+~~~~~~~~~~~~~~~~~~~~~~~
+
+**Full python path**:
+``openwisp_users.api.permissions.DisabledOrgReadOnly``.
+
+This object-level permission class prevents updates (``PUT`` and
+``PATCH``) to objects belonging to a :ref:`disabled organization
+<users_disabled_organization>`.
+
+Requests using ``GET``, ``HEAD``, ``OPTIONS`` and ``DELETE`` remain
+allowed, provided the user has the required permissions.
+
+``DisabledOrgReadOnly`` is included in ``ProtectedAPIMixin``'s default
+``permission_classes``.
+
+By default, this permission class checks the object's ``organization``
+field. If the organization is defined on a related object, configure the
+:ref:`organization_field <users_organization_field>` attribute on the
+view.
+
+Updates are denied if the configured field path is invalid. Views whose
+objects do not belong to an organization must explicitly opt out of this
+check.
+
+.. important::
+
+    ``DisabledOrgReadOnly`` does not prevent object creation (``POST``)
+    because Django REST Framework does not perform object-level permission
+    checks when creating objects.
+
+    To prevent creation for disabled organizations, use one of the
+    :ref:`multi-tenant serializer mixins
+    <multi_tenant_serializers_disabled_org>` or restrict the serializer's
+    ``organization`` field to active organizations using
+    ``Organization.active.all()``.
+
+    If the new object inherits its organization from a parent object, the
+    view must check that the parent's organization is active before
+    creating the object.
+
+Set ``allow_disabled_organization_writes = True`` on a view to allow
+updates to objects belonging to disabled organizations.
+
+This is useful for cleanup operations, such as retrying a failed device
+deactivation. Deleting objects does not require this option.
+
+.. warning::
+
+    Enable this option only on views dedicated to cleanup operations.
+    Continue to use ``ProtectedAPIMixin``, restrict the queryset to
+    objects the user can access, and use ``get_object()`` to enforce
+    object-level permissions.
+
+    Do not use ``DisabledOrgReadOnly`` as the only permission class.
+
+.. note::
+
+    Use ``Organization.active.all()`` to retrieve active organizations
+    instead of manually filtering ``Organization.objects``.
+
 ``ProtectedAPIMixin``
 ---------------------
 
@@ -258,6 +319,17 @@ When ``organization`` is writable, POST and PUT must include it. A
 superuser can explicitly send ``null`` to create a shared object. PATCH
 can omit it on the main object, but must include it for nested objects and
 bulk items with a required, writable ``organization`` field.
+
+.. _multi_tenant_serializers_disabled_org:
+
+These serializers exclude :ref:`disabled organizations
+<users_disabled_organization>` from the ``organization`` field for all
+users, including superusers. Attempts to create objects for disabled
+organizations or move existing objects to them return a validation error.
+
+When ``allow_disabled_organization_writes = True`` is set on the view, an
+existing object can retain its disabled organization during an update. It
+still cannot be moved to another disabled organization.
 
 Usage example:
 

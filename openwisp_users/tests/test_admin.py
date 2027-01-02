@@ -5,6 +5,7 @@ import smtplib
 import uuid
 from unittest.mock import patch
 
+from django import forms
 from django.apps import apps as django_apps
 from django.contrib import admin as django_admin
 from django.contrib.auth import REDIRECT_FIELD_NAME, get_user, get_user_model
@@ -12,9 +13,9 @@ from django.contrib.auth.hashers import make_password
 from django.contrib.auth.models import Permission
 from django.core import mail
 from django.core.exceptions import ValidationError
-from django.db import DEFAULT_DB_ALIAS
+from django.db import DEFAULT_DB_ALIAS, models
 from django.template.defaultfilters import date
-from django.test import TestCase, override_settings
+from django.test import RequestFactory, TestCase, override_settings
 from django.urls import reverse
 from django.utils.timezone import localdate, now, timedelta
 from freezegun import freeze_time
@@ -28,7 +29,9 @@ from ..admin import OrganizationAdmin, OrganizationOwnerAdmin
 from ..apps import logger as apps_logger
 from ..auth import SESSION_KEY
 from ..multitenancy import MultitenantAdminMixin
+from ..widgets import OrganizationAutocompleteSelect
 from .utils import (
+    TestDisabledOrgAdminMixin,
     TestMultitenantAdminMixin,
     TestOrganizationMixin,
     TestUserAdditionalFieldsMixin,
@@ -43,7 +46,7 @@ Group = load_model("openwisp_users", "Group")
 
 class TestUsersAdmin(
     AdminActionPermTestMixin,
-    TestOrganizationMixin,
+    TestDisabledOrgAdminMixin,
     TestUserAdditionalFieldsMixin,
     TestCase,
 ):
@@ -98,6 +101,9 @@ class TestUsersAdmin(
             if generate_token:
                 params.update({"auth_token-0-generate_token": "on"})
         return params
+
+    def _get_disabled_org_test_excluded_inline(self):
+        return []
 
     @property
     def add_user_inline_params(self):
@@ -1309,7 +1315,9 @@ class TestUsersAdmin(
         self.assertContains(res, "is_superuser")
 
     def test_admin_add_user_by_operator(self):
-        operator = self._create_operator_with_user_permissions()
+        operator = self._create_operator_with_user_permissions(
+            organizations=[self._create_org()]
+        )
         self.client.force_login(operator)
         res = self.client.get(reverse(f"admin:{self.app_label}_user_add"))
         self.assertNotContains(res, "is_superuser")
@@ -1467,7 +1475,7 @@ class TestUsersAdmin(
         self.assertEqual(response.status_code, 302)
 
     def test_user_add_user(self):
-        admin = self._create_administrator()
+        admin = self._create_administrator(organizations=[self._create_org()])
         self.client.force_login(admin)
         # removing the "add_organizationuser" permission allows
         # achieving more test coverage
@@ -1637,8 +1645,7 @@ class TestUsersAdmin(
                 self.assertEqual(user.is_active, True)
                 if expected_expiration_date is None:
                     expected_message = (
-                        "Successfully activated 1 user and cleared 1 expiration"
-                        " date."
+                        "Successfully activated 1 user and cleared 1 expiration date."
                     )
                 else:
                     expected_message = "Successfully activated 1 user."
@@ -2423,6 +2430,344 @@ class TestUsersAdmin(
             self.assertEqual(r.status_code, 200)
             self.assertContains(r, '-DELETE">Delete')
 
+    def test_disabled_organization_change_form(self):
+        admin = self._get_admin()
+        self.client.force_login(admin)
+        org = self._create_org(name="disabled-admin-org", is_active=False)
+        path = reverse(f"admin:{self.app_label}_organization_change", args=[org.pk])
+        disable_help_text = (
+            "Disabling makes the organization and its objects read-only, "
+            "and only superusers can re-enable it."
+        )
+        enable_help_text = (
+            "Enabling makes the organization and its objects editable "
+            "again, and its managers regain access."
+        )
+
+        with self.subTest("disabled organization shows the enabling help text"):
+            response = self.client.get(path)
+            self.assertContains(response, enable_help_text)
+            self.assertNotContains(response, disable_help_text)
+
+        with self.subTest("disabled organization form only permits changing is_active"):
+            response = self.client.get(path)
+            self.assertEqual(response.status_code, 200)
+            self.assertNotContains(
+                response, f'<input type="text" name="name" value="{org.name}"'
+            )
+            self.assertContains(response, org.name)
+            self.assertContains(response, 'name="is_active"')
+
+        with self.subTest("re-enabling disabled org works"):
+            params = {
+                "is_active": "on",
+                "owner-TOTAL_FORMS": "0",
+                "owner-INITIAL_FORMS": "0",
+                "owner-MIN_NUM_FORMS": "0",
+                "owner-MAX_NUM_FORMS": "1",
+            }
+            params.update(self._get_org_edit_form_inline_params(admin, org))
+            response = self.client.post(path, params, follow=True)
+            self.assertNotContains(response, "Please correct the error below.")
+            org.refresh_from_db()
+            self.assertEqual(org.is_active, True)
+
+        with self.subTest("active organization shows the disabling help text"):
+            response = self.client.get(path)
+            self.assertContains(response, disable_help_text)
+            self.assertNotContains(response, enable_help_text)
+
+    def test_disable_organization_with_owner(self):
+        admin = self._get_admin()
+        self.client.force_login(admin)
+        org = self._create_org(name="org-with-owner")
+        user = self._create_user(
+            username="ownerdisable", email="ownerdisable@example.com"
+        )
+        org_user = self._create_org_user(organization=org, user=user, is_admin=True)
+        org_owner = OrganizationOwner.objects.get(organization_user=org_user)
+        path = reverse(f"admin:{self.app_label}_organization_change", args=[org.pk])
+        params = {
+            "name": org.name,
+            "slug": org.slug,
+            # An owner must not prevent disabling the organization.
+            "is_active": "",
+            "owner-TOTAL_FORMS": "1",
+            "owner-INITIAL_FORMS": "1",
+            "owner-MIN_NUM_FORMS": "0",
+            "owner-MAX_NUM_FORMS": "1",
+            "owner-0-organization_user": f"{org_user.pk}",
+            "owner-0-organization": f"{org.pk}",
+            "owner-0-id": f"{org_owner.pk}",
+        }
+        params.update(self._get_org_edit_form_inline_params(admin, org))
+        response = self.client.post(path, params, follow=True)
+        self.assertNotContains(
+            response, "Cannot assign an owner to a disabled organization"
+        )
+        self.assertNotContains(response, "Please correct the error")
+        org.refresh_from_db()
+        self.assertEqual(org.is_active, False)
+        self.assertEqual(OrganizationOwner.objects.filter(pk=org_owner.pk).count(), 1)
+
+    def test_organization_owner_inline_disabled_organization(self):
+        admin = self._get_admin()
+        self.client.force_login(admin)
+
+        with self.subTest("Don't allow adding new owners"):
+            org = self._create_org(name="disabled-owner-add", is_active=False)
+            user = self._create_user(username="dis-add", email="dis-add@example.com")
+            org_user = self._create_org_user(organization=org, user=user)
+            path = reverse(f"admin:{self.app_label}_organization_change", args=[org.pk])
+            params = {
+                "is_active": "",
+                "owner-TOTAL_FORMS": "1",
+                "owner-INITIAL_FORMS": "0",
+                "owner-MIN_NUM_FORMS": "0",
+                "owner-MAX_NUM_FORMS": "1",
+                "owner-0-organization_user": f"{org_user.pk}",
+                "owner-0-organization": f"{org.pk}",
+            }
+            params.update(self._get_org_edit_form_inline_params(admin, org))
+            response = self.client.post(path, params)
+            self.assertEqual(response.status_code, 302)
+            self.assertNotContains(self.client.get(response.url), "errorlist")
+            self.assertEqual(
+                OrganizationOwner.objects.filter(organization=org).count(), 0
+            )
+
+        with self.subTest("Don't allow changing existing owners"):
+            org = self._create_org(name="disabled-owner-change")
+            user1 = self._create_user(
+                username="dis-change1", email="dis-change1@example.com"
+            )
+            user2 = self._create_user(
+                username="dis-change2", email="dis-change2@example.com"
+            )
+            org_user1 = self._create_org_user(
+                organization=org, user=user1, is_admin=True
+            )
+            org_user2 = self._create_org_user(organization=org, user=user2)
+            org_owner = OrganizationOwner.objects.get(organization_user=org_user1)
+            # Disable organization
+            org.is_active = False
+            org.save()
+            path = reverse(f"admin:{self.app_label}_organization_change", args=[org.pk])
+            params = {
+                "is_active": "",
+                "owner-TOTAL_FORMS": "1",
+                "owner-INITIAL_FORMS": "1",
+                "owner-MIN_NUM_FORMS": "0",
+                "owner-MAX_NUM_FORMS": "1",
+                "owner-0-organization_user": f"{org_user2.pk}",
+                "owner-0-organization": f"{org.pk}",
+                "owner-0-id": f"{org_owner.pk}",
+            }
+            params.update(self._get_org_edit_form_inline_params(admin, org))
+            response = self.client.post(path, params)
+            self.assertEqual(response.status_code, 302)
+            self.assertNotContains(self.client.get(response.url), "errorlist")
+            org_owner.refresh_from_db()
+            self.assertEqual(org_owner.organization_user, org_user1)
+
+        with self.subTest(
+            "Allow deleting organization owner even if organization is disabled"
+        ):
+            path = reverse(f"admin:{self.app_label}_organization_change", args=[org.pk])
+            params = {
+                "is_active": "",
+                "owner-TOTAL_FORMS": "1",
+                "owner-INITIAL_FORMS": "1",
+                "owner-MIN_NUM_FORMS": "0",
+                "owner-MAX_NUM_FORMS": "1",
+                "owner-0-organization_user": f"{org_user1.pk}",
+                "owner-0-organization": f"{org.pk}",
+                "owner-0-id": f"{org_owner.pk}",
+                "owner-0-DELETE": "on",
+            }
+            params.update(self._get_org_edit_form_inline_params(admin, org))
+            self.client.post(path, params, follow=True)
+            self.assertEqual(
+                OrganizationOwner.objects.filter(pk=org_owner.pk).count(), 0
+            )
+
+    def test_disabled_org_inlines_centrally_write_protected(self):
+        # The parent admin protects inlines that do not use the mixin themselves.
+        org_admin = OrganizationAdmin(Organization, django_admin.site)
+        active_org = self._create_org(name="active-inline-org")
+        disabled_org = self._create_org(name="disabled-inline-org", is_active=False)
+        request = RequestFactory().get("/")
+        request.user = self._get_admin()
+        excluded = tuple(self._get_disabled_org_test_excluded_inline())
+        inlines = [
+            inline
+            for inline in org_admin.get_inline_instances(request, disabled_org)
+            if not (excluded and isinstance(inline, excluded))
+        ]
+        self._test_disabled_org_admin_inline_readonly(
+            org_admin, disabled_org, active_obj=active_org, inline_admins=inlines
+        )
+
+    def test_organization_user_admin_disabled_organization(self):
+        admin = self._get_admin()
+        self.client.force_login(admin)
+        org = self._create_org(name="disabled-orguser-admin")
+        user = self._create_user(
+            username="dis-orguser", email="dis-orguser@example.com"
+        )
+        org_user = self._create_org_user(organization=org, user=user)
+        org.is_active = False
+        org.save()
+        change_path = reverse(
+            f"admin:{self.app_label}_organizationuser_change", args=[org_user.pk]
+        )
+
+        with self.subTest("superuser can view but cannot change disabled membership"):
+            # View access remains; only the write is rejected.
+            response = self.client.get(change_path)
+            self.assertEqual(response.status_code, 200)
+            response = self.client.post(
+                change_path,
+                {
+                    "user": str(user.pk),
+                    "organization": str(org.pk),
+                    "is_admin": "on",
+                },
+                follow=True,
+            )
+            self.assertEqual(response.status_code, 403)
+            org_user.refresh_from_db()
+            self.assertFalse(org_user.is_admin)
+
+        with self.subTest("superuser can delete disabled membership"):
+            delete_path = reverse(
+                f"admin:{self.app_label}_organizationuser_delete", args=[org_user.pk]
+            )
+            response = self.client.post(delete_path, {"post": "yes"}, follow=True)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(OrganizationUser.objects.filter(pk=org_user.pk).count(), 0)
+
+    def test_user_admin_inline_disabled_organization(self):
+        admin = self._get_admin()
+        self.client.force_login(admin)
+        org = self._create_org(name="disabled-user-inline", is_active=False)
+        params = dict(
+            username="disableduserinline",
+            email="disableduserinline@example.com",
+            password1="tester",
+            password2="tester",
+        )
+        params.update(self.add_user_inline_params)
+        params.update(self._additional_params_add())
+        params.update(
+            {
+                f"{self.app_label}_organizationuser-TOTAL_FORMS": 1,
+                f"{self.app_label}_organizationuser-0-organization": str(org.pk),
+            }
+        )
+        res = self.client.post(
+            reverse(f"admin:{self.app_label}_user_add"), params, follow=True
+        )
+        formset = next(
+            inline.formset
+            for inline in res.context["inline_admin_formsets"]
+            if inline.formset.model == OrganizationUser
+        )
+        self.assertEqual(
+            formset.errors[0]["organization"],
+            ["Select a valid choice. That choice is not one of the available choices."],
+        )
+        self.assertEqual(User.objects.filter(username="disableduserinline").count(), 0)
+
+    def test_user_inline_org_picker_sets_exclude_disabled_parameter(self):
+        admin = self._get_admin()
+        self.client.force_login(admin)
+        response = self.client.get(reverse(f"admin:{self.app_label}_user_add"))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "exclude_disabled=true")
+
+    def test_user_admin_change_with_disabled_org_membership(self):
+        admin = self._get_admin()
+        self.client.force_login(admin)
+        org = self._create_org(name="disabled-membership-org")
+        user = self._create_user(
+            username="memberofdisabled", email="memberofdisabled@example.com"
+        )
+        org_user = self._create_org_user(organization=org, user=user, is_admin=True)
+        org.is_active = False
+        org.save()
+        path = reverse(f"admin:{self.app_label}_user_change", args=[user.pk])
+        inline_prefix = f"{self.app_label}_organizationuser"
+
+        def _base_params():
+            params = user.__dict__.copy()
+            params["groups"] = []
+            params.pop("phone_number", None)
+            params.pop("password", None)
+            params.pop("_password", None)
+            params.pop("last_login")
+            params.pop("password_updated")
+            params.pop("password_based_token")
+            params.pop("expiration_date", None)
+            params = self._additional_params_pop(params)
+            params.update(self.add_user_inline_params)
+            params.update(self._get_user_edit_form_inline_params(user, org))
+            return params
+
+        with self.subTest("disabled-org membership is rendered read-only"):
+            response = self.client.get(path)
+            self.assertEqual(response.status_code, 200)
+            self.assertContains(response, "disabled-membership-org")
+            self.assertContains(
+                response, f'name="{inline_prefix}-0-organization" disabled'
+            )
+
+        with self.subTest("editing an unrelated field saves without error"):
+            params = _base_params()
+            params["first_name"] = "Changed"
+            # Disabled fields are omitted from browser submissions.
+            params.update(
+                {
+                    f"{inline_prefix}-TOTAL_FORMS": 1,
+                    f"{inline_prefix}-INITIAL_FORMS": 1,
+                    f"{inline_prefix}-MIN_NUM_FORMS": 0,
+                    f"{inline_prefix}-MAX_NUM_FORMS": 1000,
+                    f"{inline_prefix}-0-id": str(org_user.pk),
+                }
+            )
+            response = self.client.post(path, params, follow=True)
+            self.assertNotContains(response, "Please correct the error")
+            self.assertNotContains(response, "Select a valid choice")
+            user.refresh_from_db()
+            self.assertEqual(user.first_name, "Changed")
+            # Preserve the disabled membership when another user field changes.
+            org_user.refresh_from_db()
+            self.assertEqual(org_user.organization_id, org.pk)
+            self.assertEqual(org_user.is_admin, True)
+
+        with self.subTest("a new active-org membership can be added alongside it"):
+            active_org = self._create_org(name="active-alongside-org")
+            params = _base_params()
+            params.update(
+                {
+                    f"{inline_prefix}-TOTAL_FORMS": 2,
+                    f"{inline_prefix}-INITIAL_FORMS": 1,
+                    f"{inline_prefix}-MIN_NUM_FORMS": 0,
+                    f"{inline_prefix}-MAX_NUM_FORMS": 1000,
+                    f"{inline_prefix}-0-id": str(org_user.pk),
+                    f"{inline_prefix}-1-organization": str(active_org.pk),
+                    f"{inline_prefix}-1-is_admin": "on",
+                }
+            )
+            response = self.client.post(path, params, follow=True)
+            self.assertNotContains(response, "Please correct the error")
+            self.assertEqual(
+                OrganizationUser.objects.filter(
+                    user=user, organization=active_org
+                ).count(),
+                1,
+            )
+
     def test_owner_membership_change_permissions(self):
         org1 = self._create_org(name="owned", slug="owned")
         org2 = self._create_org(name="other", slug="other")
@@ -2726,6 +3071,230 @@ class TestUsersAdmin(
         self.assertNotContains(response, "Please correct the error below.")
         user.refresh_from_db()
         self.assertEqual(user.expiration_date, now().date() + timedelta(days=14))
+
+    def test_administrator_without_active_org_cannot_create_user(self):
+        managed_org = self._create_org()
+        administrator = self._create_administrator()
+        self._create_org_user(
+            organization=managed_org, user=administrator, is_admin=True
+        )
+        managed_org.is_active = False
+        with self.captureOnCommitCallbacks(execute=True):
+            managed_org.save()
+        self.assertEqual(administrator.organizations_managed, [])
+        unmanaged_org = self._create_org(name="Unmanaged", slug="unmanaged")
+        self.client.force_login(administrator)
+        add_url = reverse(f"admin:{self.app_label}_user_add")
+        inline_prefix = f"{self.app_label}_organizationuser"
+        params = dict(
+            username="requiresorganization",
+            email="requiresorganization@example.com",
+            password1="tester",
+            password2="tester",
+        )
+        # add_user_inline_params submits zero membership forms. The add
+        # permission check must reject the request before form validation,
+        # so this template cannot be used to create a user with no
+        # OrganizationUser record.
+        params.update(self.add_user_inline_params)
+        params.update(self._additional_params_add())
+
+        with self.subTest(
+            "add page is forbidden without an active managed organization"
+        ):
+            response = self.client.get(add_url)
+            self.assertEqual(response.status_code, 403)
+
+        with self.subTest("zero membership forms cannot create an orphan user"):
+            response = self.client.post(add_url, params)
+            self.assertEqual(response.status_code, 403)
+            self.assertEqual(
+                User.objects.filter(username=params["username"]).count(), 0
+            )
+
+        with self.subTest("disabled managed organization cannot be submitted"):
+            params[f"{inline_prefix}-TOTAL_FORMS"] = 1
+            params[f"{inline_prefix}-0-organization"] = str(managed_org.pk)
+            response = self.client.post(add_url, params)
+            self.assertEqual(response.status_code, 403)
+            self.assertEqual(
+                User.objects.filter(username=params["username"]).count(), 0
+            )
+
+        with self.subTest("active unmanaged organization cannot be submitted"):
+            params[f"{inline_prefix}-0-organization"] = str(unmanaged_org.pk)
+            response = self.client.post(add_url, params)
+            self.assertEqual(response.status_code, 403)
+            self.assertEqual(
+                User.objects.filter(username=params["username"]).count(), 0
+            )
+
+    def test_manager_cannot_see_unmanaged_disabled_membership(self):
+        managed_org = self._create_org(name="managed-inline-org")
+        hidden_org = self._create_org(name="unmanaged-disabled-inline-org")
+        manager = self._create_administrator(organizations=[managed_org])
+        target = self._create_user(
+            username="inline-target", email="inline-target@example.com"
+        )
+        self._create_org_user(user=target, organization=managed_org)
+        self._create_org_user(user=target, organization=hidden_org)
+        hidden_org.is_active = False
+        hidden_org.save()
+        self.client.force_login(manager)
+
+        path = reverse(f"admin:{self.app_label}_user_change", args=[target.pk])
+        response = self.client.get(path)
+        self.assertContains(response, managed_org.name)
+        self.assertNotContains(response, hidden_org.name)
+
+    def test_disabled_organization_changelist_cannot_change_name(self):
+        org = self._create_org(name="Disabled org", is_active=False)
+        self.client.force_login(self._get_admin())
+        model_admin = django_admin.site._registry[Organization]
+        with patch.object(
+            model_admin, "list_display", ("is_active", "name")
+        ), patch.object(model_admin, "list_editable", ("name",)):
+            self.client.post(
+                reverse(f"admin:{self.app_label}_organization_changelist"),
+                {
+                    "form-TOTAL_FORMS": "1",
+                    "form-INITIAL_FORMS": "1",
+                    "form-0-id": str(org.pk),
+                    "form-0-name": "Modified while disabled",
+                    "_save": "Save",
+                },
+            )
+        org.refresh_from_db()
+        self.assertEqual(org.name, "Disabled org")
+
+    def test_disabled_organization_changelist_allows_reactivation_only(self):
+        org = self._create_org(name="Disabled org", is_active=False)
+        self.client.force_login(self._get_admin())
+        model_admin = django_admin.site._registry[Organization]
+        with patch.object(
+            model_admin, "list_display", ("id", "name", "is_active")
+        ), patch.object(model_admin, "list_editable", ("name", "is_active")):
+            self.client.post(
+                reverse(f"admin:{self.app_label}_organization_changelist"),
+                {
+                    "form-TOTAL_FORMS": "1",
+                    "form-INITIAL_FORMS": "1",
+                    "form-0-id": str(org.pk),
+                    "form-0-name": "Modified while disabled",
+                    "form-0-is_active": "on",
+                    "_save": "Save",
+                },
+            )
+        org.refresh_from_db()
+        self.assertEqual(org.name, "Disabled org")
+        self.assertEqual(org.is_active, True)
+
+    def test_active_org_inline_save_when_active_field_excluded(self):
+        org = self._create_org(name="active-inline-excluded")
+        first = self._create_user(username="first-inline", email="first@example.com")
+        second = self._create_user(username="second-inline", email="second@example.com")
+        first_member = self._create_org_user(organization=org, user=first)
+        second_member = self._create_org_user(organization=org, user=second)
+        owner = self._create_org_owner(organization=org, organization_user=first_member)
+        user = self._get_admin()
+        self.client.force_login(user)
+        model_admin = django_admin.site._registry[Organization]
+        params = {
+            "name": org.name,
+            "slug": org.slug,
+            "owner-TOTAL_FORMS": "1",
+            "owner-INITIAL_FORMS": "1",
+            "owner-0-id": str(owner.pk),
+            "owner-0-organization": str(org.pk),
+            "owner-0-organization_user": str(second_member.pk),
+        }
+        params.update(self._get_org_edit_form_inline_params(user, org))
+        with patch.object(model_admin, "exclude", ("is_active",)):
+            response = self.client.post(
+                reverse(f"admin:{self.app_label}_organization_change", args=[org.pk]),
+                params,
+            )
+        self.assertEqual(response.status_code, 302)
+        org.refresh_from_db()
+        self.assertTrue(org.is_active)
+        owner.refresh_from_db()
+        self.assertEqual(owner.organization_user_id, second_member.pk)
+
+    def test_select_widget_disabling_org_blocks_owner_change(self):
+        org = self._create_org(name="select-widget-org")
+        first = self._create_user(username="first", email="first@example.com")
+        second = self._create_user(username="second", email="second@example.com")
+        first_member = self._create_org_user(organization=org, user=first)
+        second_member = self._create_org_user(organization=org, user=second)
+        owner = self._create_org_owner(organization=org, organization_user=first_member)
+        admin_user = self._get_admin()
+        self.client.force_login(admin_user)
+        model_admin = django_admin.site._registry[Organization]
+        params = {
+            "name": org.name,
+            "slug": org.slug,
+            "is_active": "0",
+            "owner-TOTAL_FORMS": "1",
+            "owner-INITIAL_FORMS": "1",
+            "owner-0-id": str(owner.pk),
+            "owner-0-organization": str(org.pk),
+            "owner-0-organization_user": str(second_member.pk),
+        }
+        params.update(self._get_org_edit_form_inline_params(admin_user, org))
+        overrides = {
+            models.BooleanField: {
+                "widget": forms.Select(choices=[("1", "Yes"), ("0", "No")])
+            }
+        }
+        with patch.object(model_admin, "formfield_overrides", overrides):
+            response = self.client.post(
+                reverse(f"admin:{self.app_label}_organization_change", args=[org.pk]),
+                params,
+            )
+        self.assertEqual(response.status_code, 302)
+        org.refresh_from_db()
+        owner.refresh_from_db()
+        self.assertFalse(org.is_active)
+        self.assertEqual(owner.organization_user_id, first_member.pk)
+
+    def test_disabled_active_form_field_allows_inline_changes(self):
+        org = self._create_org(name="disabled-active-field")
+        first = self._create_user(
+            username="first-field", email="first-field@example.com"
+        )
+        second = self._create_user(
+            username="second-field", email="second-field@example.com"
+        )
+        first_member = self._create_org_user(organization=org, user=first)
+        second_member = self._create_org_user(organization=org, user=second)
+        owner = self._create_org_owner(organization=org, organization_user=first_member)
+        admin_user = self._get_admin()
+        self.client.force_login(admin_user)
+        model_admin = django_admin.site._registry[Organization]
+        params = {
+            "name": org.name,
+            "slug": org.slug,
+            "owner-TOTAL_FORMS": "1",
+            "owner-INITIAL_FORMS": "1",
+            "owner-0-id": str(owner.pk),
+            "owner-0-organization": str(org.pk),
+            "owner-0-organization_user": str(second_member.pk),
+        }
+        params.update(self._get_org_edit_form_inline_params(admin_user, org))
+        with patch.object(
+            model_admin,
+            "formfield_overrides",
+            {models.BooleanField: {"disabled": True}},
+        ):
+            response = self.client.post(
+                reverse(f"admin:{self.app_label}_organization_change", args=[org.pk]),
+                params,
+            )
+        self.assertEqual(response.status_code, 302)
+        org.refresh_from_db()
+        owner.refresh_from_db()
+        self.assertTrue(org.is_active)
+        self.assertEqual(owner.organization_user_id, second_member.pk)
 
 
 class TestBasicUsersIntegration(
@@ -3104,6 +3673,28 @@ class TestMultitenantAdmin(TestMultitenantAdminMixin, TestCase):
                 assert option["id"] not in Organization.objects.exclude(
                     pk__in=user.organizations_managed
                 )
+
+        data["org1"].is_active = False
+        data["org1"].save()
+
+        with self.subTest("widget path excludes disabled org for superadmin"):
+            user = User.objects.filter(is_superuser=True, is_staff=True).first()
+            self.client.force_login(user)
+            response = self.client.get(url, {**payload, "exclude_disabled": "true"})
+            self.assertEqual(response.status_code, 200)
+            ids = [option["id"] for option in response.json()["results"]]
+            self.assertNotIn(str(data["org1"].pk), ids)
+
+        with self.subTest("list filter path keeps disabled org for superadmin"):
+            response = self.client.get(url, payload)
+            self.assertEqual(response.status_code, 200)
+            ids = [option["id"] for option in response.json()["results"]]
+            self.assertIn(str(data["org1"].pk), ids)
+
+    def test_organization_autocomplete_widget_url_excludes_disabled(self):
+        field = OrganizationUser._meta.get_field("organization")
+        widget = OrganizationAutocompleteSelect(field, django_admin.site)
+        self.assertIn("exclude_disabled=true", widget.get_url())
 
 
 class TestUserPasswordExpiration(TestOrganizationMixin, TestCase):
