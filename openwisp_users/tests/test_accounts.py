@@ -3,16 +3,18 @@ from unittest.mock import patch
 
 from allauth.core.context import request_context
 from allauth.socialaccount.helpers import complete_social_login
-from allauth.socialaccount.models import SocialAccount, SocialLogin
+from allauth.socialaccount.models import SocialAccount, SocialApp, SocialLogin
+from allauth.socialaccount.providers.google.provider import GoogleProvider
 from django.conf import settings
 from django.contrib.auth import authenticate, get_user_model
 from django.contrib.auth import login as auth_login
 from django.contrib.auth.models import AnonymousUser
 from django.contrib.messages.storage.fallback import FallbackStorage
 from django.core import mail
-from django.test import RequestFactory, TestCase, modify_settings
+from django.test import RequestFactory, TestCase, modify_settings, override_settings
 from django.urls import reverse
 from django.utils.timezone import now, timedelta
+from django.views.debug import SafeExceptionReporterFilter
 
 from .. import settings as app_settings
 from ..api.authentication import get_one_time_auth_token_for_user
@@ -36,10 +38,11 @@ class TestAccountView(TestOrganizationMixin, TestCase):
         # provider callback calls once a provider confirms the user's
         # identity, without needing to mock a real OAuth handshake.
         SocialAccount.objects.create(user=user, provider="google", uid="1234567890")
-        sociallogin = SocialLogin(
-            account=SocialAccount(provider="google", uid="1234567890")
-        )
         request = RequestFactory().get("/")
+        sociallogin = SocialLogin(
+            account=SocialAccount(provider="google", uid="1234567890"),
+            provider=GoogleProvider(request, app=SocialApp(provider="google")),
+        )
         request.session = self.client.session
         request.user = AnonymousUser()
         request._messages = FallbackStorage(request)
@@ -251,3 +254,27 @@ class TestAccountView(TestOrganizationMixin, TestCase):
             ),
             html=True,
         )
+
+    @override_settings(DEBUG=False)
+    def test_password_change_hides_sensitive_parameters_in_error_reports(self):
+        user = self._create_org_user().user
+        self.client.force_login(user)
+        for usable_password in (True, False):
+            with self.subTest(usable_password=usable_password):
+                if not usable_password:
+                    user.set_unusable_password()
+                    user.save()
+                    self.client.force_login(user)
+                response = self.client.post(
+                    reverse("account_change_password"),
+                    data={
+                        "oldpassword": "old-secret",
+                        "password1": "new-secret",
+                        "password2": "new-secret",
+                    },
+                )
+                cleaned = SafeExceptionReporterFilter().get_post_parameters(
+                    response.wsgi_request
+                )
+                for field in ("oldpassword", "password1", "password2"):
+                    self.assertEqual(cleaned[field], "********************")
