@@ -1,11 +1,12 @@
 from allauth.account.forms import ChangePasswordForm as BaseChangePasswordForm
 from allauth.account.views import PasswordChangeView as BasePasswordChangeView
-from allauth.account.views import sensitive_post_parameters_m
 from django import forms
 from django.contrib.auth import REDIRECT_FIELD_NAME
 from django.contrib.auth.decorators import login_required
 from django.shortcuts import render
 from django.urls import reverse_lazy
+from django.utils.decorators import method_decorator
+from django.views.decorators.debug import sensitive_post_parameters
 from django.views.generic.base import TemplateView
 
 
@@ -28,7 +29,9 @@ class PasswordChangeView(BasePasswordChangeView):
         data["next"] = self.request.GET.get(REDIRECT_FIELD_NAME)
         return data
 
-    @sensitive_post_parameters_m
+    @method_decorator(
+        sensitive_post_parameters("oldpassword", "password", "password1", "password2")
+    )
     def dispatch(self, request, *args, **kwargs):
         if not self.request.user.has_usable_password():
             return render(self.request, "account/password_not_required.html")
